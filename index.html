@@ -688,9 +688,9 @@ V.planes=()=>{
  const ej=S.templates.some(t=>t.ejemplo);
  return `<section class="hero"><h2>Checklist preventivo, punto por punto</h2><p>Elige un plan, marca cada punto como buen estado, condición básica restablecida (con foto) o trabajo mayor a planificar (con comentario) y descarga el informe PDF al terminar.</p></section>
  ${cur.length?`<h2 class="s">En curso</h2><div class="grid">${cur.map(e=>{const n=e.items.length,a=e.items.filter(i=>i.est).length;return`<div class="card"><h3>${esc(e.plan.nombre)}</h3><div class="meta">${esc(e.plan.codigo)} · ${esc(e.tecnico)} · inició ${fmt(e.inicio)}</div><div class="bar" style="margin:12px 0 6px"><i style="width:${n?a/n*100:0}%"></i></div><div class="meta">${a} de ${n} puntos</div><div class="row" style="margin-top:12px"><button class="btn p" data-act="resume" data-id="${e.id}">Continuar</button><button class="btn d sm" data-act="delex" data-id="${e.id}">Descartar</button></div></div>`}).join('')}</div>`:''}
- <div class="row" style="margin-top:26px"><h2 class="s" style="margin:0">Planes de mantenimiento</h2><span class="sp"></span><button class="btn p" data-act="newT">+ Nuevo plan</button></div>
+ <div class="row" style="margin-top:26px"><h2 class="s" style="margin:0">Planes de mantenimiento</h2><span class="sp"></span><button class="btn" data-act="impT">Importar desde Excel</button><button class="btn p" data-act="newT">+ Nuevo plan</button></div>
  ${ej?'<p class="note">Los planes marcados como ejemplo son de muestra: edítalos con tus equipos o elimínalos.</p>':''}
- <div class="grid">${S.templates.map(t=>`<div class="card"><h3>${esc(t.nombre)}</h3><div class="meta">${esc(t.equipo)}${t.codigo?' · '+esc(t.codigo):''}</div><div style="margin:8px 0">${t.area?`<span class="tag">${esc(t.area)}</span>`:''}${t.frecuencia?`<span class="tag">${esc(t.frecuencia)}</span>`:''}<span class="tag">${t.items.length} puntos</span>${t.ejemplo?'<span class="tag">Ejemplo</span>':''}</div><div class="row"><button class="btn p" data-act="start" data-id="${t.id}">Iniciar mantenimiento</button><button class="btn sm" data-act="editT" data-id="${t.id}">Editar</button></div></div>`).join('')||'<p class="meta">Aún no hay planes. Crea el primero.</p>'}</div>`};
+ <div class="grid">${S.templates.map(t=>`<div class="card"><h3>${esc(t.nombre)}</h3><div class="meta">${esc(t.equipo)}${t.codigo?' · '+esc(t.codigo):''}</div><div style="margin:8px 0">${t.area?`<span class="tag">${esc(t.area)}</span>`:''}${t.frecuencia?`<span class="tag">${esc(t.frecuencia)}</span>`:''}<span class="tag">${t.items.length} puntos</span>${t.ejemplo?'<span class="tag">Ejemplo</span>':''}</div><div class="row"><button class="btn p" data-act="start" data-id="${t.id}">Iniciar mantenimiento</button><button class="btn sm" data-act="editT" data-id="${t.id}">Editar</button><button class="btn sm" data-act="dupT" data-id="${t.id}">Duplicar</button></div></div>`).join('')||'<p class="meta">Aún no hay planes. Crea el primero.</p>'}</div>`};
 
 V.editor=()=>{const t=S.editT;return`<div class="row"><h2 class="s" style="margin:0">${t._new?'Nuevo plan':'Editar plan'}</h2><span class="sp"></span><button class="btn" data-act="cancelT">Cancelar</button><button class="btn p" data-act="saveT">Guardar plan</button></div>
  <div class="card" style="margin-top:14px"><div class="f2">
@@ -699,11 +699,11 @@ V.editor=()=>{const t=S.editT;return`<div class="row"><h2 class="s" style="margi
  <div><label for="t-codigo">Código / TAG</label><input id="t-codigo" data-tf="codigo" value="${esc(t.codigo)}"></div>
  <div><label for="t-area">Área</label><input id="t-area" data-tf="area" value="${esc(t.area)}"></div>
  <div><label for="t-frec">Frecuencia</label><input id="t-frec" data-tf="frecuencia" value="${esc(t.frecuencia)}" placeholder="Mensual"></div></div></div>
- <h2 class="s">Puntos del checklist</h2><p class="note">Agrega una imagen de referencia para que el técnico sepa exactamente qué revisar.</p>
+ <div class="row" style="margin-top:26px"><h2 class="s" style="margin:0">Puntos del checklist</h2><span class="sp"></span><button class="btn sm" data-act="pasteI">Pegar lista de puntos</button></div><p class="note">Agrega una imagen de referencia para que el técnico sepa exactamente qué revisar.</p>
  ${t.items.map((it,i)=>`<div class="card" style="margin-top:12px"><div class="row"><b style="font-size:19px">${i+1}.</b><span class="sp"></span><button class="btn sm" data-act="mvI" data-i="${i}" data-d="-1" aria-label="Subir">↑</button><button class="btn sm" data-act="mvI" data-i="${i}" data-d="1" aria-label="Bajar">↓</button><button class="btn sm d" data-act="rmI" data-i="${i}">Quitar</button></div>
  <div class="step" style="margin-top:0"><div><label for="ti-${it.id}">Qué revisar *</label><input id="ti-${it.id}" data-ti="${i}" data-k="titulo" value="${esc(it.titulo)}"><label for="td-${it.id}">Criterio / descripción</label><textarea id="td-${it.id}" data-ti="${i}" data-k="descripcion">${esc(it.descripcion)}</textarea></div>
  <div><label>Imagen de referencia</label>${it.ref?`<img class="ref" src="${it.ref}" alt="Referencia" data-act="zoom"><button class="btn sm d" style="margin-top:8px" data-act="rmRef" data-i="${i}">Quitar imagen</button>`:`<div class="noref">Sin imagen</div>`}${fileBtn(it.ref?'Cambiar imagen':'Subir imagen','ref:'+i,false)}</div></div></div>`).join('')}
- <div class="row" style="margin-top:14px"><button class="btn" data-act="addI">+ Agregar punto</button><span class="sp"></span>${t._new?'':'<button class="btn d" data-act="delT">Eliminar plan</button>'}<button class="btn p" data-act="saveT">Guardar plan</button></div>`};
+ <div class="row" style="margin-top:14px"><button class="btn" data-act="addI">+ Agregar punto</button><button class="btn" data-act="pasteI">Pegar lista de puntos</button><span class="sp"></span>${t._new?'':'<button class="btn d" data-act="delT">Eliminar plan</button>'}<button class="btn p" data-act="saveT">Guardar plan</button></div>`};
 
 V.run=()=>{const e=S.run,n=e.items.length,i=S.step,it=e.items[i],a=e.items.filter(x=>x.est).length;
  return`<div class="row"><div><h2 style="font-size:24px">${esc(e.plan.nombre)}</h2><div class="meta">${esc(e.plan.equipo)} ${esc(e.plan.codigo)} · Técnico: ${esc(e.tecnico)}</div></div><span class="sp"></span><button class="btn sm" data-act="go" data-v="planes">Pausar</button></div>
@@ -798,6 +798,32 @@ function initSig(){const c=$('#sig');if(!c)return;const r=c.getBoundingClientRec
  if(S.run.firma){const im=new Image();im.onload=()=>{x.drawImage(im,0,0,r.width,r.height);sigDirty=true};im.src=S.run.firma}
  let dn=false;c.onpointerdown=e=>{dn=true;c.setPointerCapture(e.pointerId);x.beginPath();x.moveTo(e.offsetX,e.offsetY);sigDirty=true};c.onpointermove=e=>{if(!dn)return;x.lineTo(e.offsetX,e.offsetY);x.stroke()};c.onpointerup=c.onpointercancel=()=>{dn=false}}
 
+/* ---------- carga rápida de planes ---------- */
+const cleanBullet=t=>t.replace(/^\s*(?:[-–•*·▪●○✓✔]|\d+\s*[\.\)\-:]|[a-zA-Z][\.\)])\s+/,'').trim();
+function parseRows(txt){txt=String(txt||'').replace(/^﻿/,'').replace(/\r\n?/g,'\n');const first=txt.split('\n').find(l=>l.trim())||'';
+ const d=txt.includes('\t')?'\t':(first.split(';').length>=first.split(',').length&&first.includes(';'))?';':first.includes(',')&&/,/.test(first)&&first.split(',').length>2?',':null;
+ if(!d)return txt.split('\n').map(l=>[l]);
+ const rows=[];let row=[],cell='',q=false;
+ for(let i=0;i<txt.length;i++){const c=txt[i];
+  if(q){if(c==='"'){if(txt[i+1]==='"'){cell+='"';i++}else q=false}else cell+=c}
+  else if(c==='"'&&cell==='')q=true;else if(c===d){row.push(cell);cell=''}else if(c==='\n'){row.push(cell);rows.push(row);row=[];cell=''}else cell+=c}
+ row.push(cell);rows.push(row);return rows.map(r=>r.map(x=>x.trim()))}
+function rowsToItems(txt){return parseRows(txt).filter(r=>r.some(x=>x&&x.trim())).map(r=>{let t,dsc;
+ if(r.length===1){const m=r[0].split(/\s+\|\s+/);t=m[0];dsc=m.slice(1).join(' | ')}else{t=r[0];dsc=r.slice(1).filter(Boolean).join(' · ')}
+ return{id:uid(),titulo:cleanBullet(t||''),descripcion:(dsc||'').trim(),ref:''}}).filter(i=>i.titulo)}
+const COLS=['Plan','Equipo','Código','Área','Frecuencia','Punto a revisar','Criterio'];
+function rowsToPlans(txt){const rows=parseRows(txt).filter(r=>r.some(x=>x&&x.trim()));if(!rows.length)return[];
+ const norm=x=>String(x||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').trim();
+ let map={plan:0,equipo:1,codigo:2,area:3,frecuencia:4,punto:5,criterio:6};
+ const h=rows[0].map(norm);if(h.some(x=>x.startsWith('plan'))&&h.some(x=>x.includes('punto')||x.includes('item')||x.includes('revisar'))){rows.shift();map={};h.forEach((x,i)=>{if(x.startsWith('plan'))map.plan=i;else if(x.startsWith('equipo'))map.equipo=i;else if(x.startsWith('codigo')||x.startsWith('tag'))map.codigo=i;else if(x.startsWith('area'))map.area=i;else if(x.startsWith('frecuencia'))map.frecuencia=i;else if(x.includes('punto')||x.includes('item')||x.includes('revisar')||x.includes('actividad'))map.punto=i;else if(x.startsWith('criterio')||x.startsWith('descrip')||x.startsWith('detalle'))map.criterio=i})}
+ const g=k=>r=>map[k]==null?'':(r[map[k]]||'').trim();const plans=[];let cur=null;
+ for(const r of rows){const pn=g('plan')(r);
+  if(pn&&(!cur||cur.nombre!==pn)){cur=plans.find(p=>p.nombre===pn);if(!cur){cur={id:uid(),nombre:pn,equipo:'',codigo:'',area:'',frecuencia:'',items:[]};plans.push(cur)}}
+  if(!cur)continue;['equipo','codigo','area','frecuencia'].forEach(k=>{const v=g(k)(r);if(v&&!cur[k])cur[k]=v});
+  const t=cleanBullet(g('punto')(r));if(t)cur.items.push({id:uid(),titulo:t,descripcion:g('criterio')(r),ref:''})}
+ return plans.filter(p=>p.items.length)}
+let impPlans=[];
+
 /* ---------- acciones ---------- */
 let svT;const saveRun=(now)=>{clearTimeout(svT);if(now)return DB.put('executions',S.run);svT=setTimeout(()=>DB.put('executions',S.run),400)};
 const curItem=()=>S.run.items[S.step];
@@ -846,6 +872,19 @@ const A={
  wipe(){confirmBox(sb?'¿Borrar los datos guardados en este equipo? Lo que no se haya enviado se perderá; lo ya sincronizado se vuelve a descargar.':'¿Borrar todos los planes, mantenimientos e intervenciones de este equipo? Descarga un respaldo antes.','Borrar',async()=>{for(const s of STORES)await DB.clear(s);S.templates=[];S.executions=[];S.interventions=[];S.dirty.clear();try{localStorage.removeItem('pm_lastpull')}catch(e){}render();pill();toast('Datos borrados');sync(false)})},
  zoom(el){modal(`<img src="${el.getAttribute('src')}" alt="Imagen ampliada"><div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" data-act="mclose">Cerrar</button></div>`)},
  delph(el){const arr=el.dataset.o==='run'?curItem().fotos:S.editI.fotos;arr.splice(+el.dataset.i,1);if(el.dataset.o==='run')saveRun(true);render()},
+ dupT(el){const t=clone(S.templates.find(x=>x.id===el.dataset.id));t.id=uid();t._new=true;delete t.ejemplo;delete t.dirty;delete t.upd;t.nombre+=' (copia)';t.items.forEach(i=>i.id=uid());S.editT=t;S.view='editor';render();scrollTo(0,0);toast('Copia creada: cambia el nombre y el equipo, y guarda.')},
+ pasteI(){modal(`<h3 style="font-size:22px">Pegar lista de puntos</h3><p class="note">Un punto por línea. Puedes copiar desde Excel (una columna con el punto y, opcional, otra con el criterio), Word o WhatsApp. Los números y viñetas se quitan solos.</p>
+  <label for="m-list">Lista</label><textarea id="m-list" style="min-height:220px" placeholder="Revisar fugas en sello mecánico&#10;Verificar ruido y vibración | Sin ruidos anormales&#10;Revisar pernos de anclaje"></textarea><p class="note" id="m-cnt">0 puntos</p>
+  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Agregar puntos</button></div>`,
+  ()=>{const it=rowsToItems($('#m-list').value);if(!it.length){toast('La lista está vacía.');return false}const t=S.editT;t.items=t.items.filter(i=>i.titulo.trim()||i.descripcion.trim()||i.ref).concat(it);setTimeout(()=>{render();toast(it.length+' puntos agregados')},0)})},
+ impT(){impPlans=[];modal(`<h3 style="font-size:22px">Importar planes desde Excel</h3>
+  <p class="note">1. Descarga la plantilla y llénala en Excel: una fila por punto. Si dejas vacía la columna Plan, la fila se suma al plan de arriba.<br>2. Selecciona las celdas (con o sin encabezados), cópialas y pégalas aquí. También puedes subir el archivo guardado como CSV.</p>
+  <div class="row" style="margin:10px 0"><button class="btn sm" data-act="tplCsv">Descargar plantilla</button><label class="btn sm fileb">Subir CSV<input type="file" accept=".csv,.txt,text/csv,text/plain" data-file="impcsv"></label></div>
+  <label for="m-imp">Celdas copiadas de Excel</label><textarea id="m-imp" style="min-height:180px" placeholder="Plan	Equipo	Código	Área	Frecuencia	Punto a revisar	Criterio"></textarea>
+  <div id="m-prev" class="note">Pega los datos para ver la vista previa.</div>
+  <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Crear planes</button></div>`,
+  async()=>{if(!impPlans.length){toast('No se encontraron planes con puntos.');return false}for(const p of impPlans){await DB.put('templates',p);S.templates.push(p)}const n=impPlans.length;impPlans=[];setTimeout(()=>{render();toast(n+(n>1?' planes creados':' plan creado'))},0)})},
+ tplCsv(){saveFile('plantilla_planes_mantenimiento.csv',csv([COLS,['PM Bomba centrífuga','Bomba de agua de proceso','B-101','Sala de bombas','Mensual','Inspeccionar fugas en sello mecánico','Sin goteo visible'],['','','','','','Verificar ruido y vibración','Sin ruidos anormales'],['','','','','','Revisar pernos de anclaje','Completos y apretados'],['PM Compresor','Compresor de aire','C-01','Sala de compresores','Semanal','Purgar condensado del estanque','Sale aire seco al final'],['','','','','','Revisar nivel de aceite','Entre mínimo y máximo']]))},
  mclose(){closeModal()},
  saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
@@ -866,9 +905,12 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(d.rp){curItem().prio=t.value;saveRun()}
  else if(d.fo){S.run.obs=t.value;saveRun()}
  else if(d.if)S.editI[d.if]=t.value;
+ else if(t.id==='m-list'){$('#m-cnt').textContent=(n=>n+(n===1?' punto':' puntos'))(rowsToItems(t.value).length)}
+ else if(t.id==='m-imp'){impPreview(t.value)}
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;if(!k||!t.files||!t.files.length)return;const files=[...t.files];t.value='';
+ if(k==='impcsv'){const raw=new Uint8Array(await files[0].arrayBuffer());let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(raw)}catch(err){txt=new TextDecoder('windows-1252').decode(raw)}const ta=$('#m-imp');if(ta){ta.value=txt;impPreview(txt)}return}
  if(k==='restore'){try{const j=JSON.parse(await files[0].text());if(j.app!=='pm_planta')throw 0;let n=0;for(const s of STORES)for(const r of j[s]||[]){if(r&&r.id){await DB.put(s,r);upsert(S[s],r);n++}}render();toast(`Respaldo restaurado (${n} registros)`)}catch(err){toast('El archivo no es un respaldo válido.')}return}
  toast('Procesando foto…');const ph=await readPhotos(k.startsWith('ref:')?files.slice(0,1):files);if(!ph.length)return;
  if(k.startsWith('ref:')){S.editT.items[+k.slice(4)].ref=ph[0]}
@@ -876,6 +918,8 @@ document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;i
  else if(k==='inter'){S.editI.fotos=(S.editI.fotos||[]).concat(ph)}
  render();toast(ph.length>1?ph.length+' fotos agregadas':'Foto agregada')});
 
+function impPreview(txt){impPlans=rowsToPlans(txt);const p=$('#m-prev');if(!p)return;
+ p.innerHTML=impPlans.length?`<b>${impPlans.length} ${impPlans.length>1?'planes':'plan'}, ${(n=>n+(n===1?' punto':' puntos'))(impPlans.reduce((a,x)=>a+x.items.length,0))}:</b><ul style="margin:6px 0;padding-left:20px">${impPlans.map(x=>`<li>${esc(x.nombre)}${x.codigo?' · '+esc(x.codigo):''} — ${x.items.length} ${x.items.length===1?'punto':'puntos'}</li>`).join('')}</ul>`:'No se encontraron planes. Revisa que la columna Plan y la columna Punto a revisar tengan datos.'}
 /* ---------- exportaciones ---------- */
 const slug=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_|_$/g,'').slice(0,40)||'registro';
 const fname=e=>`PM_${slug(e.plan.codigo||e.plan.nombre)}_${(e.fin||e.inicio||'').slice(0,10)}.pdf`;
