@@ -675,7 +675,7 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ---------- estado ---------- */
 const shouldPush=(s,r)=>!!r._del||s!=='executions'||r.estado==='fin';
-const S={backlog:[],editB:null,bf:{q:'',est:'abiertos',resp:'',prio:''},users:null,dirty:new Set(),view:'planes',templates:[],executions:[],interventions:[],editT:null,run:null,step:0,editI:null,hq:'',f:{q:'',desde:'',hasta:'',est:''}};
+const S={tf:{q:'',area:'',frec:''},backlog:[],editB:null,bf:{q:'',est:'abiertos',resp:'',prio:''},users:null,dirty:new Set(),view:'planes',templates:[],executions:[],interventions:[],editT:null,run:null,step:0,editI:null,hq:'',f:{q:'',desde:'',hasta:'',est:''}};
 const sortBy=(a,k)=>a.sort((x,y)=>String(y[k]||'').localeCompare(String(x[k]||'')));
 
 function seed(){
@@ -723,7 +723,19 @@ V.planes=()=>{
  <div class="row" style="margin-top:26px"><h2 class="s" style="margin:0">Planes de mantenimiento</h2><span class="sp"></span>${can.plans()?'<button class="btn" data-act="impT">Importar desde Excel</button><button class="btn p" data-act="newT">+ Nuevo plan</button>':''}</div>
  ${roleNote()}
  ${ej?'<p class="note">Los planes marcados como ejemplo son de muestra: edítalos con tus equipos o elimínalos.</p>':''}
- <div class="grid">${S.templates.map(t=>`<div class="card"><h3>${esc(t.nombre)}</h3><div class="meta">${esc(t.equipo)}${t.codigo?' · '+esc(t.codigo):''}</div><div style="margin:8px 0">${t.area?`<span class="tag">${esc(t.area)}</span>`:''}${t.frecuencia?`<span class="tag">${esc(t.frecuencia)}</span>`:''}<span class="tag">${t.items.length} puntos</span>${(n=>n?`<span class="tag">${n} ${n===1?'sección':'secciones'}</span>`:'')(new Set(t.items.map(i=>i.seccion).filter(Boolean)).size)}${t.ejemplo?'<span class="tag">Ejemplo</span>':''}</div><div class="row">${can.run()?`<button class="btn p" data-act="start" data-id="${t.id}">Iniciar mantenimiento</button>`:''}${can.plans()?`<button class="btn sm" data-act="editT" data-id="${t.id}">Editar</button><button class="btn sm" data-act="dupT" data-id="${t.id}">Duplicar</button>`:''}</div></div>`).join('')||'<p class="meta">Aún no hay planes. Crea el primero.</p>'}</div>`};
+ ${S.templates.length?`<div class="f2" style="margin-top:12px"><div><label for="tq">Buscar plan</label><input id="tq" type="search" data-tf2="q" value="${esc(S.tf.q)}" placeholder="Nombre, equipo, código, área o frecuencia"></div>
+ <div><label for="ta">Área</label><select id="ta" data-tf2="area"><option value="">Todas</option>${uniq('area').map(x=>`<option ${S.tf.area===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div>
+ <div><label for="tfr">Frecuencia</label><select id="tfr" data-tf2="frec"><option value="">Todas</option>${uniq('frecuencia').map(x=>`<option ${S.tf.frec===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div></div>`:''}
+ <div id="tlist">${tplList()}</div>`};
+const uniq=k=>[...new Set(S.templates.map(t=>(t[k]||'').trim()).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es'));
+const norm=x=>String(x||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+function tplList(){if(!S.templates.length)return'<p class="meta">Aún no hay planes. Crea el primero.</p>';
+ const words=norm(S.tf.q).split(/\s+/).filter(Boolean);
+ const l=S.templates.filter(t=>{if(S.tf.area&&(t.area||'').trim()!==S.tf.area)return false;if(S.tf.frec&&(t.frecuencia||'').trim()!==S.tf.frec)return false;
+  const hay=norm([t.nombre,t.equipo,t.codigo,t.area,t.frecuencia].join(' '));return words.every(w=>hay.includes(w))}).sort((a,b)=>String(a.nombre).localeCompare(String(b.nombre),'es',{numeric:true}));
+ const filt=words.length||S.tf.area||S.tf.frec;
+ return`${filt?`<div class="row" style="margin-top:10px"><span class="meta">${l.length} de ${S.templates.length} planes</span><span class="sp"></span><button class="btn sm" data-act="clrTf">Limpiar búsqueda</button></div>`:''}
+ <div class="grid">${l.map(t=>`<div class="card"><h3>${esc(t.nombre)}</h3><div class="meta">${esc(t.equipo)}${t.codigo?' · '+esc(t.codigo):''}</div><div style="margin:8px 0">${t.area?`<span class="tag">${esc(t.area)}</span>`:''}${t.frecuencia?`<span class="tag">${esc(t.frecuencia)}</span>`:''}<span class="tag">${t.items.length} puntos</span>${(n=>n?`<span class="tag">${n} ${n===1?'sección':'secciones'}</span>`:'')(new Set(t.items.map(i=>i.seccion).filter(Boolean)).size)}${t.ejemplo?'<span class="tag">Ejemplo</span>':''}</div><div class="row">${can.run()?`<button class="btn p" data-act="start" data-id="${t.id}">Iniciar mantenimiento</button>`:''}${can.plans()?`<button class="btn sm" data-act="editT" data-id="${t.id}">Editar</button><button class="btn sm" data-act="dupT" data-id="${t.id}">Duplicar</button>`:''}</div></div>`).join('')||'<p class="meta">Ningún plan coincide con la búsqueda.</p>'}</div>`}
 
 V.editor=()=>{const t=S.editT;return`<div class="row"><h2 class="s" style="margin:0">${t._new?'Nuevo plan':'Editar plan'}</h2><span class="sp"></span><button class="btn" data-act="cancelT">Cancelar</button><button class="btn p" data-act="saveT">Guardar plan</button></div>
  <div class="card" style="margin-top:14px"><div class="f2">
@@ -1005,6 +1017,7 @@ const A={
  csvB(){const l=bkFiltered();if(!l.length)return toast('No hay trabajos para exportar.');
   saveFile(`trabajos_pendientes_${todayStr()}.csv`,csv([['Prioridad','Estado','Trabajo requerido','Equipo','Código','Área','Plan / origen','Sección','Punto del checklist','Detectado','Detectado por','Responsable','Fecha comprometida','Días de atraso','Fecha real de término','Fotos de seguimiento','Última nota','Historial de seguimiento'],
    ...l.map(b=>{const ns=b.notas||[];return[b.prioridad,b.estado,b.trabajo,b.equipo,b.codigo,b.area,b.origen==='PM'?b.plan:'Ingreso manual',b.seccion,b.punto,dmy(b.detectado),b.detectadoPor,b.responsable,b.compromiso?dmy(b.compromiso):'',lateDays(b)||'',b.termino?dmy(b.termino):'',(b.fotos||[]).length||'',ns.length?ns[ns.length-1].texto:'',ns.map(n=>fmt(n.fecha)+(n.por?' ('+n.por+')':'')+': '+n.texto).join(' | ')]})]))},
+ clrTf(){S.tf={q:'',area:'',frec:''};render();const q=$('#tq');q&&q.focus()},
  mclose(){closeModal()},
  saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
@@ -1034,6 +1047,7 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(t.id==='m-imp'){impPreview(t.value)}
  else if(d.bk&&S.editB){S.editB[d.bk]=t.value;if(d.bk==='estado'&&t.value==='Terminado'&&!S.editB.termino){S.editB.termino=todayStr();const ft=$('#b-ft');if(ft)ft.value=S.editB.termino}}
  else if(d.bf){S.bf[d.bf]=t.value;$('#blist').innerHTML=bkList()}
+ else if(d.tf2){S.tf[d.tf2]=t.value;$('#tlist').innerHTML=tplList()}
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;
