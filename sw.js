@@ -1,5 +1,5 @@
 // Cambia la versión cada vez que actualices index.html para que los equipos descarguen la nueva versión
-const VERSION = 'pm-v10';
+const VERSION = 'pm-v11';
 const APP = ['./', './index.html', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
