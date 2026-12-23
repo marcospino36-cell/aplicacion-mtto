@@ -586,6 +586,16 @@ const deny=()=>{toast(sb&&!ROL?'Inicia sesión para trabajar con la app.':ROL===
 async function fetchRole(){if(!sb||!session)return;const{data,error}=await sb.from('pm_users').select('rol,nombre').eq('email',session.user.email.toLowerCase()).maybeSingle();
  if(error){if(/relation|does not exist|schema cache/i.test(error.message||'')){ROL='admin';ls.set('pm_rol',ROL)}return}
  const r=data&&ROLES[data.rol]?data.rol:'none';if(r!==ROL){ROL=r;ls.set('pm_rol',ROL);const busy=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);if(!busy&&!['run','finish','editor'].includes(S.view))render()}}
+let PEOPLE=(()=>{try{return JSON.parse(ls.get('pm_people')||'[]')}catch(e){return[]}})();
+async function fetchPeople(){if(!sb||!session)return;const{data,error}=await sb.from('pm_users').select('email,nombre,rol');if(error||!data)return;PEOPLE=data;ls.set('pm_people',JSON.stringify(data))}
+const pName=p=>(p.nombre||'').trim()||p.email;
+const peopleNames=()=>[...new Set(PEOPLE.map(pName))].sort((a,b)=>a.localeCompare(b,'es'));
+const myName=()=>{const me=session&&PEOPLE.find(p=>p.email===session.user.email.toLowerCase());return me?pName(me):(ls.get('pm_tec')||'')};
+function respField(id,cur,attr,ph){const names=sb?peopleNames():[];
+ if(!names.length)return`<input id="${id}" ${attr} value="${esc(cur)}" placeholder="${esc(ph||'')}">`;
+ const other=cur&&!names.includes(cur);
+ return`<select id="${id}" ${attr} data-resp="1"><option value="">Selecciona…</option>${names.map(n=>`<option ${n===cur?'selected':''}>${esc(n)}</option>`).join('')}<option value="__otro" ${other?'selected':''}>Otro (escribir)…</option></select><input id="${id}-otro" ${attr} value="${other?esc(cur):''}" placeholder="${esc(ph||'Nombre')}" style="margin-top:8px;display:${other?'block':'none'}">`}
+const respVal=id=>{const el=$('#'+id);if(!el)return'';return el.value==='__otro'?($('#'+id+'-otro')||{}).value||'':el.value};
 function pill(){const n=$('#net');if(!n)return;const on=navigator.onLine,p=S.dirty.size;let t,bad=!on;
  if(!sb)t=on?'En línea':'Sin conexión · datos guardados en el equipo';
  else if(!on)t='Sin conexión'+(p?` · ${p} por enviar`:' · datos guardados');
@@ -645,7 +655,7 @@ async function sync(manual){if(!sb||syncing)return;
  if(!session){try{const r=await sb.auth.getSession();session=r.data&&r.data.session}catch(e){}}
  if(!session){pill();if(manual)toast('Inicia sesión para sincronizar.');return}
  syncing=true;syncErr='';pill();let up=0,down=0;rejected=0;schemaMissing=false;
- try{await fetchRole();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();if(down)await ensureBacklog();if(schemaMissing){syncErr='Pendientes sin sincronizar: falta ejecutar supabase_pendientes.sql en Supabase';if(manual)toast(syncErr)}lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
+ try{await fetchRole();await fetchPeople();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();if(down)await ensureBacklog();if(schemaMissing){syncErr='Pendientes sin sincronizar: falta ejecutar supabase_pendientes.sql en Supabase';if(manual)toast(syncErr)}lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
  catch(e){syncErr=(e&&(e.message||e.error_description))||'error de conexión';if(/fetch|network/i.test(syncErr))syncErr='no hay conexión con el servidor';if(/JWT|token|auth/i.test(syncErr)){session=null}if(manual)toast('No se pudo sincronizar: '+syncErr)}
  finally{syncing=false;pill();
   const busy=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
@@ -764,7 +774,7 @@ V.inter=()=>{const f=S.editI;
  return`<div class="row"><h2 class="s" style="margin:0">Intervenciones del día a día</h2><span class="sp"></span>${f||!can.inter()?'':'<button class="btn p" data-act="newI">+ Nueva intervención</button>'}</div>
  ${f?`<div class="card" style="margin-top:14px"><h3>${f._new?'Nueva intervención':'Editar intervención'}</h3><div class="f2">
  <div><label for="i-tit">Título *</label><input id="i-tit" data-if="titulo" value="${esc(f.titulo)}" placeholder="Ej.: Cambio de correa motor M-3"></div>
- <div><label for="i-res">Responsable *</label><input id="i-res" data-if="responsable" value="${esc(f.responsable)}"></div>
+ <div><label for="i-res">Responsable *</label>${respField('i-res',f.responsable,'data-if="responsable"','Nombre y apellido')}</div>
  <div><label for="i-eq">Equipo / área</label><input id="i-eq" data-if="equipo" value="${esc(f.equipo)}"></div>
  <div><label for="i-tipo">Tipo</label><select id="i-tipo" data-if="tipo">${IT.map(t=>`<option ${f.tipo===t?'selected':''}>${t}</option>`).join('')}</select></div>
  <div><label for="i-ini">Fecha y hora de inicio *</label><input type="datetime-local" id="i-ini" data-if="inicio" value="${esc(f.inicio)}"></div>
@@ -832,7 +842,7 @@ function bkForm(f){const ph=(()=>{const e=f.execId&&S.executions.find(x=>x.id===
  <label for="b-tr">Trabajo requerido *</label><textarea id="b-tr" data-bk="trabajo">${esc(f.trabajo)}</textarea>
  <div class="f2"><div><label for="b-eq">Equipo</label><input id="b-eq" data-bk="equipo" value="${esc(f.equipo)}"></div><div><label for="b-co">Código / TAG</label><input id="b-co" data-bk="codigo" value="${esc(f.codigo)}"></div>
  <div><label for="b-pr">Prioridad</label><select id="b-pr" data-bk="prioridad">${['Alta','Media','Baja'].map(p=>`<option ${f.prioridad===p?'selected':''}>${p}</option>`).join('')}</select></div>
- <div><label for="b-re">Responsable</label><input id="b-re" data-bk="responsable" list="resps" value="${esc(f.responsable)}" placeholder="Nombre o empresa contratista"></div>
+ <div><label for="b-re">Responsable</label>${respField('b-re',f.responsable,'data-bk="responsable"','Nombre o empresa contratista')}</div>
  <div><label for="b-fc">Fecha comprometida de término</label><input type="date" id="b-fc" data-bk="compromiso" value="${esc(f.compromiso)}"></div>
  <div><label for="b-es">Estado</label><select id="b-es" data-bk="estado">${BEST.map(x=>`<option ${f.estado===x?'selected':''}>${x}</option>`).join('')}</select></div>
  <div><label for="b-ft">Fecha real de término</label><input type="date" id="b-ft" data-bk="termino" value="${esc(f.termino)}"><p class="note">Se completa sola al marcar «Terminado».</p></div></div>
@@ -865,8 +875,8 @@ function usersPanel(){if(!can.users())return'';
  if(S.users==='err')return`<h2 class="s">Usuarios y niveles</h2><div class="card"><p style="margin:0">No se pudo cargar la lista. Revisa la conexión o que hayas ejecutado el script <code>supabase_niveles.sql</code>.</p><button class="btn sm" style="margin-top:10px" data-act="reloadUsers">Reintentar</button></div>`;
  const me=session.user.email.toLowerCase();
  return`<h2 class="s">Usuarios y niveles</h2>
- <div class="card" style="margin-top:12px"><table class="stack"><thead><tr><th>Correo</th><th>Nombre</th><th>Nivel</th><th></th></tr></thead><tbody>${S.users.map(u=>`<tr><td>${esc(u.email)}</td><td>${esc(u.nombre||'')}</td><td>${u.email===me?`<b>${ROLES[u.rol]}</b> (tú)`:`<select data-urol="${esc(u.email)}" aria-label="Nivel de ${esc(u.email)}">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${u.rol===k?'selected':''}>${v}</option>`).join('')}</select>`}</td><td>${u.email===me?'':`<button class="btn sm d" data-act="rmUser" data-e="${esc(u.email)}">Quitar</button>`}</td></tr>`).join('')}</tbody></table>
- <h3 style="font-size:18px;margin-top:18px">Agregar usuario</h3><div class="f2"><div><label for="u-em">Correo</label><input id="u-em" type="email"></div><div><label for="u-nom">Nombre</label><input id="u-nom"></div><div><label for="u-rol">Nivel</label><select id="u-rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${k==='tecnico'?'selected':''}>${v}</option>`).join('')}</select></div></div>
+ <div class="card" style="margin-top:12px"><table class="stack"><thead><tr><th>Correo</th><th>Nombre y apellido</th><th>Nivel</th><th></th></tr></thead><tbody>${S.users.map(u=>`<tr><td>${esc(u.email)}</td><td><input data-unom="${esc(u.email)}" value="${esc(u.nombre||'')}" placeholder="Nombre y apellido" aria-label="Nombre de ${esc(u.email)}"></td><td>${u.email===me?`<b>${ROLES[u.rol]}</b> (tú)`:`<select data-urol="${esc(u.email)}" aria-label="Nivel de ${esc(u.email)}">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${u.rol===k?'selected':''}>${v}</option>`).join('')}</select>`}</td><td>${u.email===me?'':`<button class="btn sm d" data-act="rmUser" data-e="${esc(u.email)}">Quitar</button>`}</td></tr>`).join('')}</tbody></table>
+ <h3 style="font-size:18px;margin-top:18px">Agregar usuario</h3><div class="f2"><div><label for="u-em">Correo</label><input id="u-em" type="email"></div><div><label for="u-nom">Nombre y apellido *</label><input id="u-nom" placeholder="Ej.: Juan Pérez"></div><div><label for="u-rol">Nivel</label><select id="u-rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}" ${k==='tecnico'?'selected':''}>${v}</option>`).join('')}</select></div></div>
  <div class="row" style="margin-top:12px"><span class="note" style="flex:1">El correo también debe estar creado en Supabase → Authentication → Users.</span><button class="btn p" data-act="addUser">Agregar</button></div>
  <p class="note"><b>Administrador:</b> todo, incluye eliminar historial, intervenciones y gestionar usuarios. <b>Planificador:</b> crear, editar, importar y eliminar planes; ve el historial. <b>Técnico:</b> ejecutar mantenimientos, ver historial y crear o editar intervenciones.</p></div>`}
 async function loadUsers(){if(!sb||!navigator.onLine)return;const{data,error}=await sb.from('pm_users').select('*').order('email');S.users=error?'err':data;if(S.view==='respaldo')render()}
@@ -935,8 +945,8 @@ const A={
  async saveT(){if(!can.plans())return deny();const t=S.editT;if(!t.nombre.trim())return toast('El plan necesita un nombre.');t.items=t.items.filter(i=>i.titulo.trim());if(!t.items.length)return toast('Agrega al menos un punto con descripción.');delete t._new;delete t.ejemplo;await DB.put('templates',t);upsert(S.templates,t);S.editT=null;S.view='planes';render();toast('Plan guardado')},
  delT(){if(!can.plans())return deny();confirmBox('¿Eliminar este plan? Los mantenimientos ya realizados se conservan.','Eliminar',async()=>{await DB.remove('templates',S.editT.id);S.templates=S.templates.filter(t=>t.id!==S.editT.id);S.editT=null;S.view='planes';render()})},
  start(el){if(!can.run())return deny();const t=S.templates.find(x=>x.id===el.dataset.id);
-  modal(`<h3 style="font-size:22px">Iniciar · ${esc(t.nombre)}</h3><label for="m-tec">Técnico responsable *</label><input id="m-tec" value="${esc(ls.get('pm_tec')||'')}"><label for="m-ini">Fecha y hora de inicio</label><input type="datetime-local" id="m-ini" value="${nowLocal()}"><div class="row" style="margin-top:18px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Comenzar</button></div>`,
-  async()=>{const tec=$('#m-tec').value.trim();if(!tec){toast('Indica el técnico.');return false}ls.set('pm_tec',tec);
+  modal(`<h3 style="font-size:22px">Iniciar · ${esc(t.nombre)}</h3><label for="m-tec">Técnico responsable *</label>${respField('m-tec',myName(),'','Nombre y apellido')}<label for="m-ini">Fecha y hora de inicio</label><input type="datetime-local" id="m-ini" value="${nowLocal()}"><div class="row" style="margin-top:18px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Comenzar</button></div>`,
+  async()=>{const tec=respVal('m-tec').trim();if(!tec){toast('Indica el técnico.');return false}ls.set('pm_tec',tec);
    const e={id:uid(),estado:'curso',tecnico:tec,inicio:$('#m-ini').value||nowLocal(),fin:'',obs:'',firma:'',templateId:t.id,plan:{nombre:t.nombre,equipo:t.equipo,codigo:t.codigo,area:t.area,frecuencia:t.frecuencia},items:t.items.map(i=>({id:i.id,seccion:i.seccion||'',titulo:i.titulo,descripcion:i.descripcion,ref:i.ref,est:null,fotos:[],com:'',prio:'Media'}))};
    await DB.put('executions',e);S.executions.push(e);S.run=e;S.step=0;S.view='run';render();scrollTo(0,0)})},
  resume(el){if(!can.run())return deny();S.run=S.executions.find(e=>e.id===el.dataset.id);S.step=Math.max(0,S.run.items.findIndex(i=>!i.est));if(S.run.items.every(i=>i.est))S.step=S.run.items.length-1;S.view='run';render();scrollTo(0,0)},
@@ -954,7 +964,7 @@ const A={
   S.run=null;await ensureBacklog();S.view='historial';render();const nb=e.items.filter(i=>i.est==='plan').length;if(nb)setTimeout(()=>toast(nb+(nb===1?' trabajo mayor quedó':' trabajos mayores quedaron')+' en Pendientes'),3400)},
  async pdfEx(el){const e=S.executions.find(x=>x.id===el.dataset.id);toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}},
  csvPend(){const rows=[['Fecha','Plan','Equipo','Código','Técnico','Sección','Punto','Comentario','Prioridad']];S.executions.filter(e=>e.estado==='fin').forEach(e=>e.items.filter(i=>i.est==='plan').forEach(i=>rows.push([fmt(e.fin),e.plan.nombre,e.plan.equipo,e.plan.codigo,e.tecnico,i.seccion||'',i.titulo,i.com,i.prio])));if(rows.length<2)return toast('No hay trabajos pendientes registrados.');saveFile('trabajos_a_planificar.csv',csv(rows))},
- newI(){if(!can.inter())return deny();S.editI={id:uid(),_new:true,titulo:'',responsable:ls.get('pm_tec')||'',equipo:'',tipo:'Mecánica',inicio:nowLocal(),fin:'',problema:'',accion:'',fotos:[]};render();scrollTo(0,0);$('#i-tit').focus()},
+ newI(){if(!can.inter())return deny();S.editI={id:uid(),_new:true,titulo:'',responsable:myName(),equipo:'',tipo:'Mecánica',inicio:nowLocal(),fin:'',problema:'',accion:'',fotos:[]};render();scrollTo(0,0);$('#i-tit').focus()},
  editI(el){if(!can.inter())return deny();S.editI=clone(S.interventions.find(r=>r.id===el.dataset.id));render();scrollTo(0,0)},
  cancelI(){S.editI=null;render()},
  async saveI(){if(!can.inter())return deny();const f=S.editI;if(!f.titulo.trim()||!f.responsable.trim()||!f.inicio)return toast('Completa título, responsable y fecha de inicio.');if(f.fin&&new Date(f.fin)<new Date(f.inicio))return toast('La fecha de término es anterior al inicio.');
@@ -981,11 +991,11 @@ const A={
   <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Crear planes</button></div>`,
   async()=>{if(!impPlans.length){toast('No se encontraron planes con puntos.');return false}for(const p of impPlans){await DB.put('templates',p);S.templates.push(p)}const n=impPlans.length;impPlans=[];setTimeout(()=>{render();toast(n+(n>1?' planes creados':' plan creado'))},0)})},
  tplCsv(){saveFile('plantilla_planes_mantenimiento.csv',csv([COLS,['PM Prensa P-04','Prensa hidráulica','P-04','Línea 1','Mensual','Sistema neumático','Revisar fugas en mangueras y conexiones','Sin fugas audibles'],['','','','','','','Verificar presión de trabajo','6 bar ±0,5'],['','','','','','Sistema hidráulico','Revisar nivel de aceite','Entre mínimo y máximo'],['','','','','','Pruebas funcionales','Probar parada de emergencia','Detención inmediata'],['','','','','','','Probar cortina de seguridad','Detiene el ciclo'],['PM Compresor','Compresor de aire','C-01','Sala de compresores','Semanal','','Purgar condensado del estanque','Sale aire seco al final']]))},
- newB(){if(!can.bk())return deny();S.editB={id:uid(),_new:true,origen:'Manual',detectado:nowLocal(),plan:'',equipo:'',codigo:'',area:'',seccion:'',punto:'',trabajo:'',prioridad:'Media',responsable:'',compromiso:'',estado:'Pendiente',termino:'',notas:[],detectadoPor:ls.get('pm_tec')||''};render();scrollTo(0,0);$('#b-tr').focus()},
+ newB(){if(!can.bk())return deny();S.editB={id:uid(),_new:true,origen:'Manual',detectado:nowLocal(),plan:'',equipo:'',codigo:'',area:'',seccion:'',punto:'',trabajo:'',prioridad:'Media',responsable:'',compromiso:'',estado:'Pendiente',termino:'',notas:[],detectadoPor:myName()};render();scrollTo(0,0);$('#b-tr').focus()},
  editB(el){if(!can.bk())return deny();S.editB=clone(S.backlog.find(b=>b.id===el.dataset.id));render();scrollTo(0,0)},
  cancelB(){S.editB=null;render()},
  async saveB(){if(!can.bk())return deny();const f=S.editB;if(!(f.trabajo||'').trim()&&!f.punto)return toast('Describe el trabajo requerido.');
-  const nota=$('#b-nota').value.trim();const por=(session&&session.user.email)||ls.get('pm_tec')||'';
+  const nota=$('#b-nota').value.trim();const por=myName()||(session&&session.user.email)||'';
   const prev=S.backlog.find(b=>b.id===f.id);const ch=[];if(prev){if(prev.estado!==f.estado)ch.push('Estado: '+f.estado);if(prev.responsable!==f.responsable&&f.responsable)ch.push('Responsable: '+f.responsable);if(prev.compromiso!==f.compromiso&&f.compromiso)ch.push('Compromiso: '+dmy(f.compromiso))}else ch.push('Creado');
   f.notas=f.notas||[];if(ch.length||nota)f.notas.push({fecha:new Date().toISOString(),por,texto:[ch.join(' · '),nota].filter(Boolean).join(' — ')});
   if(f.estado==='Terminado'&&!f.termino)f.termino=todayStr();if(f.estado!=='Terminado')f.termino='';
@@ -999,12 +1009,12 @@ const A={
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
  async login(){const em=$('#l-em').value.trim(),pw=$('#l-pw').value;if(!em||!pw)return toast('Ingresa correo y contraseña.');if(!navigator.onLine)return toast('Necesitas internet para iniciar sesión.');
   const{data,error}=await sb.auth.signInWithPassword({email:em,password:pw});if(error)return toast('No se pudo iniciar sesión: '+(error.message==='Invalid login credentials'?'correo o contraseña incorrectos':/fetch|network/i.test(error.message)?'no hay conexión con el servidor':error.message));
-  ls.set('pm_email',em);session=data.session;syncErr='';await fetchRole();render();sync(true)},
+  ls.set('pm_email',em);session=data.session;syncErr='';await fetchRole();await fetchPeople();render();sync(true)},
  async logout(){confirmBox('¿Cerrar sesión? Los datos quedan en el equipo, pero no se sincronizarán hasta volver a entrar.','Cerrar sesión',async()=>{try{await sb.auth.signOut({scope:'local'})}catch(e){}session=null;ROL='';ls.set('pm_rol','');S.users=null;render();pill()})},
  syncNow(){sync(true)},
  reloadUsers(){S.users=null;render()},
- async addUser(){if(!can.users())return deny();const em=$('#u-em').value.trim().toLowerCase(),nom=$('#u-nom').value.trim(),rol=$('#u-rol').value;if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em))return toast('Revisa el correo.');
-  const{error}=await sb.from('pm_users').upsert({email:em,nombre:nom,rol});if(error)return toast('No se pudo guardar: '+error.message);toast('Usuario agregado como '+ROLES[rol]);S.users=null;render()},
+ async addUser(){if(!can.users())return deny();const em=$('#u-em').value.trim().toLowerCase(),nom=$('#u-nom').value.trim(),rol=$('#u-rol').value;if(!nom)return toast('Escribe el nombre y apellido: es el que aparece en las listas de responsables.');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em))return toast('Revisa el correo.');
+  const{error}=await sb.from('pm_users').upsert({email:em,nombre:nom,rol});if(error)return toast('No se pudo guardar: '+error.message);toast('Usuario agregado como '+ROLES[rol]);S.users=null;await fetchPeople();render()},
  rmUser(el){if(!can.users())return deny();const em=el.dataset.e;confirmBox(`¿Quitar el acceso de ${em}? Ya no podrá ver ni registrar datos.`,'Quitar',async()=>{const{error}=await sb.from('pm_users').delete().eq('email',em);if(error)return toast('No se pudo quitar: '+error.message);S.users=null;render()})},
  async mok(){if(mOk){const r=await mOk();if(r===false)return}closeModal()}};
 document.addEventListener('click',e=>{const el=e.target.closest('[data-act]');if(!el||el.disabled)return;if(el.tagName==='LABEL')return;e.preventDefault();A[el.dataset.act]&&A[el.dataset.act](el,e)});
@@ -1012,6 +1022,7 @@ $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()})
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 
 document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
+ if(d.resp){const o=$('#'+t.id+'-otro');if(o){if(t.value==='__otro'){o.style.display='block';o.value='';o.focus()}else o.style.display='none'}if(t.value==='__otro'){if(d.bk&&S.editB)S.editB[d.bk]='';if(d.if&&S.editI)S.editI[d.if]='';return}}
  if(d.tf)S.editT[d.tf]=t.value;
  else if(d.ti)S.editT.items[+d.ti][d.k]=t.value;
  else if(d.rc){curItem().com=t.value;saveRun()}
@@ -1025,6 +1036,7 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;
+ if(t.dataset.unom){if(!can.users())return;const v=t.value.trim();const{error}=await sb.from('pm_users').update({nombre:v}).eq('email',t.dataset.unom);if(error)toast('No se pudo cambiar el nombre: '+error.message);else{toast('Nombre actualizado');await fetchPeople()}return}
  if(t.dataset.urol){if(!can.users())return;const{error}=await sb.from('pm_users').update({rol:t.value}).eq('email',t.dataset.urol);if(error){toast('No se pudo cambiar: '+error.message);S.users=null;render()}else toast('Nivel actualizado: '+ROLES[t.value]);return}if(t.dataset.sec&&S.view==='editor'){S.editT.items.forEach(x=>{if(x.seccion)x.seccion=x.seccion.trim()});render();return}if(!k||!t.files||!t.files.length)return;const files=[...t.files];t.value='';
  if(k==='impcsv'){const raw=new Uint8Array(await files[0].arrayBuffer());let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(raw)}catch(err){txt=new TextDecoder('windows-1252').decode(raw)}const ta=$('#m-imp');if(ta){ta.value=txt;impPreview(txt)}return}
  if(k==='restore'&&sb&&ROL!=='admin'){deny();return}
