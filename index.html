@@ -41,7 +41,7 @@ nav button{flex:none;background:none;border:0;color:#b9c6bf;padding:12px 14px;mi
 nav button.on{color:#fff;border-color:var(--g)}
 </style>
 <header><div class="hw"><h1>Mantenimiento planificado</h1><button class="net" id="net" data-act="go" data-v="respaldo">En línea</button>
-<nav id="nav"><button data-act="go" data-v="planes">Planes y checklist</button><button data-act="go" data-v="historial">Historial PM</button><button data-act="go" data-v="inter">Intervenciones</button><button data-act="go" data-v="respaldo">Sincronización</button></nav></div></header>
+<nav id="nav"><button data-act="go" data-v="planes">Planes y checklist</button><button data-act="go" data-v="historial">Historial PM</button><button data-act="go" data-v="inter">Intervenciones</button><button data-act="go" data-v="pend">Pendientes</button><button data-act="go" data-v="respaldo">Sincronización</button></nav></div></header>
 
 <style>
 main{max-width:1100px;margin:auto;padding:20px 16px 90px}
@@ -547,9 +547,9 @@ const EST={ok:{t:'Buen estado',c:'#00a862',rgb:[0,168,98]},rest:{t:'Se restablec
 const ls={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 
 /* ---------- almacenamiento local (IndexedDB, funciona sin internet) ---------- */
-const STORES=['templates','executions','interventions'];
+const STORES=['templates','executions','interventions','backlog'];
 const DB={db:null,mem:{templates:new Map(),executions:new Map(),interventions:new Map()},
- async open(){try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('pm_planta',1);r.onupgradeneeded=()=>{const d=r.result;STORES.forEach(s=>{if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'})})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}}catch(e){this.db=null;setTimeout(()=>toast('Este navegador no permite guardar datos: descarga un respaldo antes de cerrar.'),800)}},
+ async open(){try{this.db=await new Promise((res,rej)=>{const r=indexedDB.open('pm_planta',2);r.onupgradeneeded=()=>{const d=r.result;STORES.forEach(s=>{if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'})})};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}}catch(e){this.db=null;setTimeout(()=>toast('Este navegador no permite guardar datos: descarga un respaldo antes de cerrar.'),800)}},
  tx(s,mode,fn){return new Promise((res,rej)=>{const t=this.db.transaction(s,mode);const r=fn(t.objectStore(s));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
  async all(s){if(!this.db)return[...this.mem[s].values()];return this.tx(s,'readonly',st=>st.getAll())},
  async get(s,id){if(!this.db)return this.mem[s].get(id);return this.tx(s,'readonly',st=>st.get(id))},
@@ -580,7 +580,7 @@ if(!inArt&&window.supabase&&CFG.url&&CFG.key){try{sb=window.supabase.createClien
 /* niveles: admin = todo · planificador = planes · tecnico = ejecutar, historial e intervenciones */
 let ROL=ls.get('pm_rol')||'';
 const ROLES={admin:'Administrador',planificador:'Planificador',tecnico:'Técnico'};
-const can={plans:()=>!sb||ROL==='admin'||ROL==='planificador',run:()=>!sb||ROL==='admin'||ROL==='tecnico',inter:()=>!sb||ROL==='admin'||ROL==='tecnico',del:()=>!sb||ROL==='admin',users:()=>!!sb&&!!session&&ROL==='admin'};
+const can={bk:()=>!sb||['admin','planificador','tecnico'].includes(ROL),plans:()=>!sb||ROL==='admin'||ROL==='planificador',run:()=>!sb||ROL==='admin'||ROL==='tecnico',inter:()=>!sb||ROL==='admin'||ROL==='tecnico',del:()=>!sb||ROL==='admin',users:()=>!!sb&&!!session&&ROL==='admin'};
 const deny=()=>{toast(sb&&!ROL?'Inicia sesión para trabajar con la app.':ROL==='none'?'Tu usuario no tiene un nivel asignado. Pide acceso al administrador.':'Tu nivel no permite esta acción.');return false};
 async function fetchRole(){if(!sb||!session)return;const{data,error}=await sb.from('pm_users').select('rol,nombre').eq('email',session.user.email.toLowerCase()).maybeSingle();
  if(error){if(/relation|does not exist|schema cache/i.test(error.message||'')){ROL='admin';ls.set('pm_rol',ROL)}return}
@@ -608,7 +608,7 @@ async function uploadPhoto(rid,d){const png=d.startsWith('data:image/png');const
  return'sb:'+path}
 async function fetchPhoto(path){if(photoCache.has(path))return photoCache.get(path);const{data,error}=await sb.storage.from(BUCKET).download(path);if(error)throw new Error('foto: '+(error.message||'error'));
  const d=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(data.type&&data.type.startsWith('image/')?data:new Blob([data],{type:path.endsWith('.png')?'image/png':'image/jpeg'}))});photoCache.set(path,d);upDone.add(path);return d}
-let rejected=0;
+let rejected=0,schemaMissing=false;
 async function revertRec(s,id){const{data,error}=await sb.from(T).select('*').eq('id',id).maybeSingle();if(error)throw error;
  const loc=await DB.get(s,id);if(loc){loc.upd=0;loc.dirty=false;await DB.putRaw(s,loc)}S.dirty.delete(s+':'+id);
  if(data){await applyRow(data)}else{await DB.delRaw(s,id);const arr=S[s],i=arr.findIndex(x=>x.id===id);if(i>=0)arr.splice(i,1)}}
@@ -621,7 +621,8 @@ async function push(){const items=[];
   const clean={...r};delete clean.dirty;delete clean.upd;delete clean._del;
   const data=r._del?{}:await walk(clean,v=>uploadPhoto(r.id,v),'data:image/');
   const{error}=await sb.from(T).upsert({id:r.id,kind:s,data,deleted:!!r._del,client_upd:r.upd,updated_by:session.user.email});
-  if(error&&(error.code==='42501'||/row-level security|permission denied/i.test(error.message||''))){await revertRec(s,r.id);rejected++;continue}
+  if(error&&(error.code==='42501'||/row-level security|permission denied/i.test(error.message||''))){if(s==='backlog'&&can.bk()){schemaMissing=true;continue}await revertRec(s,r.id);rejected++;continue}
+  if(error&&(error.code==='23514'||/check constraint/i.test(error.message||''))){schemaMissing=true;continue}
   if(error)throw error;
   const cur=await DB.get(s,r.id);if(cur&&cur.upd===r.upd){cur.dirty=false;await DB.putRaw(s,cur);S.dirty.delete(key)}n++;pill()}
  return n}
@@ -642,12 +643,12 @@ async function sync(manual){if(!sb||syncing)return;
  if(!navigator.onLine){if(manual)toast('Sin conexión: se sincronizará cuando vuelva la señal.');pill();return}
  if(!session){try{const r=await sb.auth.getSession();session=r.data&&r.data.session}catch(e){}}
  if(!session){pill();if(manual)toast('Inicia sesión para sincronizar.');return}
- syncing=true;syncErr='';pill();let up=0,down=0;rejected=0;
- try{await fetchRole();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
+ syncing=true;syncErr='';pill();let up=0,down=0;rejected=0;schemaMissing=false;
+ try{await fetchRole();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();if(down)await ensureBacklog();if(schemaMissing){syncErr='Pendientes sin sincronizar: falta ejecutar supabase_pendientes.sql en Supabase';if(manual)toast(syncErr)}lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
  catch(e){syncErr=(e&&(e.message||e.error_description))||'error de conexión';if(/fetch|network/i.test(syncErr))syncErr='no hay conexión con el servidor';if(/JWT|token|auth/i.test(syncErr)){session=null}if(manual)toast('No se pudo sincronizar: '+syncErr)}
  finally{syncing=false;pill();
   const busy=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
-  if((down||S.view==='respaldo')&&['planes','historial','inter','respaldo'].includes(S.view)&&!S.editI&&!busy&&!$('#modal').classList.contains('on'))render()}}
+  if((down||S.view==='respaldo')&&['planes','historial','inter','pend','respaldo'].includes(S.view)&&!S.editI&&!S.editB&&!busy&&!$('#modal').classList.contains('on'))render()}}
 
 /* ---------- utilidades UI ---------- */
 let tT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tT);tT=setTimeout(()=>t.style.display='none',3200)}
@@ -663,7 +664,7 @@ const clone=o=>JSON.parse(JSON.stringify(o));
 
 /* ---------- estado ---------- */
 const shouldPush=(s,r)=>!!r._del||s!=='executions'||r.estado==='fin';
-const S={users:null,dirty:new Set(),view:'planes',templates:[],executions:[],interventions:[],editT:null,run:null,step:0,editI:null,hq:'',f:{q:'',desde:'',hasta:'',est:''}};
+const S={backlog:[],editB:null,bf:{q:'',est:'abiertos',resp:'',prio:''},users:null,dirty:new Set(),view:'planes',templates:[],executions:[],interventions:[],editT:null,run:null,step:0,editI:null,hq:'',f:{q:'',desde:'',hasta:'',est:''}};
 const sortBy=(a,k)=>a.sort((x,y)=>String(y[k]||'').localeCompare(String(x[k]||'')));
 
 function seed(){
@@ -697,8 +698,8 @@ async function load(){
    {titulo:'Ajuste de sensor de presencia',responsable:'M. Soto',equipo:'CT-02 Correa de alimentación',tipo:'Instrumentación',inicio:at(1,15,0),fin:at(1,15,35),problema:'Correa se detiene sin carga.',accion:'Se limpia y ajusta sensor fotoeléctrico.'}];
   for(const e of ex){const r={id:uid(),...e,fotos:[],ejemplo:true,creado:Date.now(),upd:0};await DB.putRaw('interventions',r);S.interventions.push(r)}
   ls.set('pm_seeded_i','1')}
- const h=(location.hash||'').slice(1);if(['planes','historial','inter','respaldo'].includes(h))S.view=h;
- render();pill();startSync()}
+ const h=(location.hash||'').slice(1);if(['planes','historial','inter','pend','respaldo'].includes(h))S.view=h;
+ await ensureBacklog();render();pill();startSync()}
 
 /* ---------- vistas ---------- */
 const V={};
@@ -751,7 +752,7 @@ V.finish=()=>{const e=S.run,c=counts(e),pr=problems(e);
  <label>Firma del técnico</label><canvas id="sig"></canvas><div class="row" style="margin-top:6px"><span class="note">Firma con el dedo o el mouse</span><span class="sp"></span><button class="btn sm" data-act="sigclr">Limpiar firma</button></div></div>
  <div class="foot"><div class="row"><button class="btn" data-act="goto" data-i="${e.items.length-1}">Volver al checklist</button><span class="sp"></span><button class="btn p" data-act="finalize">Finalizar y descargar PDF</button></div></div>`};
 
-V.historial=()=>`<div class="row"><h2 class="s" style="margin:0">Historial de mantenimientos</h2><span class="sp"></span><button class="btn" data-act="csvPend">Pendientes a planificar (CSV)</button></div>
+V.historial=()=>`<div class="row"><h2 class="s" style="margin:0">Historial de mantenimientos</h2><span class="sp"></span><button class="btn" data-act="go" data-v="pend">Ver trabajos pendientes</button></div>
  <label for="hq">Buscar</label><input id="hq" data-hq="1" value="${esc(S.hq)}" placeholder="Plan, equipo, código o técnico"><div id="hlist">${histList()}</div>`;
 function histList(){const q=S.hq.toLowerCase();const l=sortBy(S.executions.filter(e=>e.estado==='fin'&&(!q||[e.plan.nombre,e.plan.equipo,e.plan.codigo,e.tecnico].join(' ').toLowerCase().includes(q))),'fin');
  if(!l.length)return'<p class="meta" style="margin-top:16px">Aún no hay mantenimientos finalizados.</p>';
@@ -784,6 +785,61 @@ function interList(){const l=interFiltered();const tot=l.reduce((s,r)=>s+(mins(r
  ${S.interventions.some(r=>r.ejemplo)?'<p class="note">Las intervenciones marcadas «Ejemplo» son de muestra; elimínalas cuando quieras.</p>':''}
  ${l.length?`<table class="stack" style="margin-top:10px"><thead><tr><th>Inicio</th><th>Término</th><th>Duración</th><th>Título</th><th>Responsable</th><th>Equipo / área</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(r=>`<tr><td>${fmt(r.inicio)}</td><td>${fmt(r.fin)}</td><td>${dur(r.inicio,r.fin)}</td><td><b>${esc(r.titulo)}</b>${r.ejemplo?' <span class="tag">Ejemplo</span>':''}<div class="meta">${esc(r.tipo)}${(r.fotos||[]).length?' · '+r.fotos.length+' foto(s)':''}</div></td><td>${esc(r.responsable)}</td><td>${esc(r.equipo)}</td><td><span class="st" style="background:${r.fin?'var(--g)':'#c77700'}">${r.fin?'Cerrada':'En curso'}</span></td><td><div class="row" style="gap:6px">${can.inter()?`<button class="btn sm" data-act="editI" data-id="${r.id}">Editar</button>`:''}<button class="btn sm" data-act="pdfOneI" data-id="${r.id}">PDF</button>${can.del()?`<button class="btn sm d" data-act="delI" data-id="${r.id}">Eliminar</button>`:''}</div></td></tr>`).join('')}</tbody></table>`:'<p class="meta">No hay intervenciones con estos filtros.</p>'}`}
 
+/* ---------- pendientes: trabajos mayores a planificar ---------- */
+const BEST=['Pendiente','Programado','En ejecución','Terminado','Cancelado'];
+const BCOL={'Pendiente':'#c77700','Programado':'#1f6feb','En ejecución':'#7a3cd6','Terminado':'#00a862','Cancelado':'#6b7280'};
+const PRIO={Alta:3,Media:2,Baja:1};
+const todayStr=()=>{const d=new Date();return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`};
+const isOpen=b=>b.estado!=='Terminado'&&b.estado!=='Cancelado';
+const isLate=b=>isOpen(b)&&!!b.compromiso&&b.compromiso<todayStr();
+const dmy=x=>x?String(x).slice(0,10).split('-').reverse().join('-'):'—';
+const lateDays=b=>isLate(b)?Math.round((new Date(todayStr())-new Date(b.compromiso))/864e5):0;
+async function ensureBacklog(){if(sb&&!can.bk())return;const have=new Set(S.backlog.map(b=>b.id));
+ (await DB.all('backlog')).forEach(r=>have.add(r.id));
+ let n=0;for(const e of S.executions){if(e.estado!=='fin')continue;for(const it of e.items){if(it.est!=='plan')continue;const id=`bk-${e.id}-${it.id}`;if(have.has(id))continue;
+  const b={id,origen:'PM',execId:e.id,itemId:it.id,detectado:e.fin||e.inicio,plan:e.plan.nombre,equipo:e.plan.equipo,codigo:e.plan.codigo,area:e.plan.area,seccion:it.seccion||'',punto:it.titulo,trabajo:it.com||'',prioridad:it.prio||'Media',responsable:'',compromiso:'',estado:'Pendiente',termino:'',notas:[],detectadoPor:e.tecnico,upd:1,dirty:true};
+  await DB.putRaw('backlog',b);S.backlog.push(b);have.add(id);S.dirty.add('backlog:'+id);n++}}
+ if(n){pill();syncSoon()}}
+function bkFiltered(){const{q,est,resp,prio}=S.bf;const ql=q.toLowerCase();
+ return S.backlog.filter(b=>{if(est==='abiertos'&&!isOpen(b))return false;if(est==='vencidos'&&!isLate(b))return false;if(BEST.includes(est)&&b.estado!==est)return false;
+  if(resp==='(sin asignar)'){if(b.responsable)return false}else if(resp&&b.responsable!==resp)return false;if(prio&&b.prioridad!==prio)return false;
+  if(ql&&![b.trabajo,b.punto,b.plan,b.equipo,b.codigo,b.seccion,b.responsable].join(' ').toLowerCase().includes(ql))return false;return true})
+ .sort((a,b)=>(isLate(b)-isLate(a))||(PRIO[b.prioridad]||0)-(PRIO[a.prioridad]||0)||String(a.compromiso||'9999').localeCompare(String(b.compromiso||'9999'))||String(b.detectado||'').localeCompare(String(a.detectado||'')))}
+V.pend=()=>{const f=S.editB;const resps=[...new Set(S.backlog.map(b=>b.responsable).filter(Boolean))].sort();
+ return`<div class="row"><h2 class="s" style="margin:0">Trabajos mayores a planificar</h2><span class="sp"></span>${f||!can.bk()?'':'<button class="btn p" data-act="newB">+ Nuevo trabajo</button>'}</div>
+ <p class="note">Cada punto marcado como «Requiere planificar trabajo mayor» al finalizar un mantenimiento entra aquí solo. Asigna responsable y fecha comprometida para hacer el seguimiento.</p>
+ ${f?bkForm(f):''}
+ <datalist id="resps">${resps.map(r=>`<option value="${esc(r)}">`).join('')}</datalist>
+ <div class="f2" style="margin-top:10px"><div><label for="bq">Buscar</label><input id="bq" data-bf="q" value="${esc(S.bf.q)}" placeholder="Trabajo, equipo, responsable…"></div>
+ <div><label for="be">Estado</label><select id="be" data-bf="est">${[['abiertos','Abiertos'],['vencidos','Vencidos'],['','Todos'],...BEST.map(x=>[x,x])].map(([v,t])=>`<option value="${v}" ${S.bf.est===v?'selected':''}>${t}</option>`).join('')}</select></div>
+ <div><label for="br">Responsable</label><select id="br" data-bf="resp"><option value="">Todos</option><option ${S.bf.resp==='(sin asignar)'?'selected':''}>(sin asignar)</option>${resps.map(r=>`<option ${S.bf.resp===r?'selected':''}>${esc(r)}</option>`).join('')}</select></div>
+ <div><label for="bp">Prioridad</label><select id="bp" data-bf="prio"><option value="">Todas</option>${['Alta','Media','Baja'].map(p=>`<option ${S.bf.prio===p?'selected':''}>${p}</option>`).join('')}</select></div></div>
+ <div id="blist">${bkList()}</div>`};
+function bkList(){const l=bkFiltered(),all=S.backlog;const op=all.filter(isOpen),late=all.filter(isLate),noR=op.filter(b=>!b.responsable),m=todayStr().slice(0,7),done=all.filter(b=>b.estado==='Terminado'&&String(b.termino||'').startsWith(m));
+ return`<div class="kp"><div><b>${op.length}</b>abiertos</div><div><b style="color:${late.length?'var(--r)':'inherit'}">${late.length}</b>vencidos</div><div><b>${noR.length}</b>sin responsable</div><div><b>${done.length}</b>terminados este mes</div></div>
+ <div class="row"><span class="meta">${l.length} ${l.length===1?'trabajo':'trabajos'} con estos filtros</span><span class="sp"></span><button class="btn sm p" data-act="csvB">Exportar a Excel (CSV)</button></div>
+ ${l.length?`<table class="stack" style="margin-top:10px"><thead><tr><th>Prioridad</th><th>Trabajo</th><th>Equipo</th><th>Responsable</th><th>Compromiso</th><th>Estado</th><th></th></tr></thead><tbody>${l.map(b=>{const lt=lateDays(b),ns=b.notas||[],last=ns[ns.length-1];return`<tr${lt?' style="background:color-mix(in srgb,var(--r) 8%,transparent)"':''}>
+  <td><span class="st" style="background:${b.prioridad==='Alta'?'var(--r)':b.prioridad==='Baja'?'#6b7280':'#c77700'}">${esc(b.prioridad||'Media')}</span></td>
+  <td><b>${esc(b.trabajo||b.punto)}</b><div class="meta">${b.punto&&b.trabajo?esc((b.seccion?b.seccion+' › ':'')+b.punto)+' · ':''}${b.origen==='PM'?'Detectado en PM '+dmy(b.detectado):'Ingreso manual '+dmy(b.detectado)}${last?'<br>Última nota: '+esc(String(last.texto).slice(0,80)):''}</div></td>
+  <td>${esc([b.codigo,b.equipo].filter(Boolean).join(' '))}</td><td>${b.responsable?esc(b.responsable):'<span class="meta">Sin asignar</span>'}</td>
+  <td>${dmy(b.compromiso)}${lt?`<div style="color:var(--r);font-weight:600;font-size:13px">Vencido hace ${lt} ${lt===1?'día':'días'}</div>`:''}</td>
+  <td><span class="st" style="background:${BCOL[b.estado]||'#666'}">${esc(b.estado)}</span>${b.estado==='Terminado'&&b.termino?`<div class="meta">${dmy(b.termino)}</div>`:''}</td>
+  <td>${can.bk()?`<button class="btn sm" data-act="editB" data-id="${esc(b.id)}">Seguimiento</button>`:''}</td></tr>`}).join('')}</tbody></table>`:`<p class="meta">${all.length?'No hay trabajos con estos filtros.':'Aún no hay trabajos pendientes. Aparecerán al finalizar mantenimientos con puntos «a planificar», o agrégalos con «+ Nuevo trabajo».'}</p>`}`}
+function bkForm(f){const ph=(()=>{const e=f.execId&&S.executions.find(x=>x.id===f.execId);const it=e&&e.items.find(x=>x.id===f.itemId);return it?it.fotos||[]:[]})();
+ return`<div class="card" style="margin-top:14px"><h3>${f._new?'Nuevo trabajo':'Seguimiento del trabajo'}</h3>
+ ${f.origen==='PM'?`<p class="meta" style="margin:4px 0 0">Detectado en <b>${esc(f.plan)}</b> el ${dmy(f.detectado)}${f.detectadoPor?' por '+esc(f.detectadoPor):''} · Punto: ${esc((f.seccion?f.seccion+' › ':'')+f.punto)}</p>`:''}
+ <label for="b-tr">Trabajo requerido *</label><textarea id="b-tr" data-bk="trabajo">${esc(f.trabajo)}</textarea>
+ <div class="f2"><div><label for="b-eq">Equipo</label><input id="b-eq" data-bk="equipo" value="${esc(f.equipo)}"></div><div><label for="b-co">Código / TAG</label><input id="b-co" data-bk="codigo" value="${esc(f.codigo)}"></div>
+ <div><label for="b-pr">Prioridad</label><select id="b-pr" data-bk="prioridad">${['Alta','Media','Baja'].map(p=>`<option ${f.prioridad===p?'selected':''}>${p}</option>`).join('')}</select></div>
+ <div><label for="b-re">Responsable</label><input id="b-re" data-bk="responsable" list="resps" value="${esc(f.responsable)}" placeholder="Nombre o empresa contratista"></div>
+ <div><label for="b-fc">Fecha comprometida de término</label><input type="date" id="b-fc" data-bk="compromiso" value="${esc(f.compromiso)}"></div>
+ <div><label for="b-es">Estado</label><select id="b-es" data-bk="estado">${BEST.map(x=>`<option ${f.estado===x?'selected':''}>${x}</option>`).join('')}</select></div>
+ <div><label for="b-ft">Fecha real de término</label><input type="date" id="b-ft" data-bk="termino" value="${esc(f.termino)}"><p class="note">Se completa sola al marcar «Terminado».</p></div></div>
+ ${ph.length?`<label>Fotos del mantenimiento</label><div class="ph">${ph.map((p,i)=>`<div><img src="${p}" alt="Foto ${i+1}" data-act="zoom"></div>`).join('')}</div>`:''}
+ <label>Notas de seguimiento</label>${(f.notas||[]).length?`<ul style="margin:4px 0 8px;padding-left:20px">${f.notas.map(n=>`<li><span class="meta">${fmt(n.fecha)}${n.por?' · '+esc(n.por):''}</span><br>${esc(n.texto)}</li>`).join('')}</ul>`:'<p class="meta" style="margin:4px 0">Sin notas todavía.</p>'}
+ <label for="b-nota">Agregar nota</label><textarea id="b-nota" placeholder="Ej.: Se pidió cotización del repuesto; se programa para la detención del sábado"></textarea><p class="note">La nota y los cambios de estado, responsable o fecha quedan registrados con fecha y usuario al guardar.</p>
+ <div class="row" style="margin-top:14px">${!f._new&&can.del()?'<button class="btn d" data-act="delB">Eliminar</button>':''}<span class="sp"></span><button class="btn" data-act="cancelB">Cancelar</button><button class="btn p" data-act="saveB">Guardar</button></div></div>`}
+
 V.respaldo=()=>`<h2 class="s" style="margin-top:0">Sincronización</h2>${syncCard()}
  <h2 class="s">Datos en este equipo</h2>
  <div class="card" style="margin-top:12px"><p style="margin-top:0">La aplicación guarda todo <b>en este equipo</b>, por eso funciona sin internet.${sb?' Cuando hay señal, envía lo nuevo a la base compartida y recibe lo registrado por los demás.':' Descarga un respaldo con frecuencia.'}</p>
@@ -815,14 +871,14 @@ function usersPanel(){if(!can.users())return'';
 async function loadUsers(){if(!sb||!navigator.onLine)return;const{data,error}=await sb.from('pm_users').select('*').order('email');S.users=error?'err':data;if(S.view==='respaldo')render()}
 
 function render(){
- const top=['planes','historial','inter','respaldo'];
+ const top=['planes','historial','inter','pend','respaldo'];
  document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.view||(S.view==='editor'||S.view==='run'||S.view==='finish')&&b.dataset.v==='planes'));
  $('#app').innerHTML=V[S.view]();
  if(top.includes(S.view)&&location.hash.slice(1)!==S.view){try{history.replaceState(null,'','#'+S.view)}catch(e){}}
  if(S.view==='finish')initSig();
  if(S.view==='respaldo'&&navigator.storage&&navigator.storage.estimate)navigator.storage.estimate().then(r=>{const u=$('#usage');if(u)u.textContent=(r.usage/1048576).toFixed(1)+' MB'}).catch(()=>{});
 }
-window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['planes','historial','inter','respaldo'].includes(h)&&h!==S.view&&!['run','finish','editor'].includes(S.view)){S.view=h;render()}});
+window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(['planes','historial','inter','pend','respaldo'].includes(h)&&h!==S.view&&!['run','finish','editor'].includes(S.view)){S.view=h;render()}});
 
 /* ---------- firma ---------- */
 let sigDirty=false;
@@ -867,7 +923,7 @@ const curItem=()=>S.run.items[S.step];
 function validStep(it){if(!it.est)return'Selecciona el estado del punto.';if(it.est==='rest'&&!(it.fotos||[]).length)return'Sube la foto de la intervención.';if(it.est==='plan'&&!(it.com||'').trim())return'Escribe el comentario del trabajo a programar.';return null}
 const upsert=(arr,o)=>{const i=arr.findIndex(x=>x.id===o.id);i<0?arr.push(o):arr[i]=o};
 const A={
- go(el){S.view=el.dataset.v;S.editI=null;render();scrollTo(0,0)},
+ go(el){S.view=el.dataset.v;S.editI=null;S.editB=null;render();scrollTo(0,0)},
  newT(){if(!can.plans())return deny();S.editT={id:uid(),_new:true,nombre:'',equipo:'',codigo:'',area:'',frecuencia:'',items:[{id:uid(),titulo:'',descripcion:'',ref:''}]};S.view='editor';render();scrollTo(0,0)},
  editT(el){if(!can.plans())return deny();S.editT=clone(S.templates.find(t=>t.id===el.dataset.id));S.view='editor';render();scrollTo(0,0)},
  cancelT(){S.editT=null;S.view='planes';render()},
@@ -894,7 +950,7 @@ const A={
  async finalize(){const e=S.run;const pr=problems(e);if(pr.length)return toast(pr[0]);
   e.obs=$('#fo').value;e.fin=$('#ff').value||nowLocal();if(sigDirty)e.firma=$('#sig').toDataURL('image/png');e.estado='fin';await saveRun(true);
   toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}
-  S.run=null;S.view='historial';render()},
+  S.run=null;await ensureBacklog();S.view='historial';render();const nb=e.items.filter(i=>i.est==='plan').length;if(nb)setTimeout(()=>toast(nb+(nb===1?' trabajo mayor quedó':' trabajos mayores quedaron')+' en Pendientes'),3400)},
  async pdfEx(el){const e=S.executions.find(x=>x.id===el.dataset.id);toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}},
  csvPend(){const rows=[['Fecha','Plan','Equipo','Código','Técnico','Sección','Punto','Comentario','Prioridad']];S.executions.filter(e=>e.estado==='fin').forEach(e=>e.items.filter(i=>i.est==='plan').forEach(i=>rows.push([fmt(e.fin),e.plan.nombre,e.plan.equipo,e.plan.codigo,e.tecnico,i.seccion||'',i.titulo,i.com,i.prio])));if(rows.length<2)return toast('No hay trabajos pendientes registrados.');saveFile('trabajos_a_planificar.csv',csv(rows))},
  newI(){if(!can.inter())return deny();S.editI={id:uid(),_new:true,titulo:'',responsable:ls.get('pm_tec')||'',equipo:'',tipo:'Mecánica',inicio:nowLocal(),fin:'',problema:'',accion:'',fotos:[]};render();scrollTo(0,0);$('#i-tit').focus()},
@@ -906,8 +962,8 @@ const A={
  csvI(){const l=interFiltered();if(!l.length)return toast('No hay datos para exportar.');saveFile('historial_intervenciones.csv',csv([['Inicio','Término','Duración (min)','Título','Responsable','Equipo/área','Tipo','Estado','Problema','Acción'],...l.map(r=>[fmt(r.inicio),r.fin?fmt(r.fin):'',mins(r.inicio,r.fin)??'',r.titulo,r.responsable,r.equipo,r.tipo,r.fin?'Cerrada':'En curso',r.problema,r.accion])]))},
  async pdfI(){const l=interFiltered();if(!l.length)return toast('No hay datos para el PDF.');try{await saveFile('historial_intervenciones.pdf',pdfInter(l))}catch(e){toast('Error al crear el PDF')}},
  async pdfOneI(el){const r=S.interventions.find(x=>x.id===el.dataset.id);try{await saveFile('intervencion_'+slug(r.titulo)+'.pdf',pdfOne(r))}catch(e){toast('Error al crear el PDF')}},
- backup(){const d=new Date();saveFile(`respaldo_mantenimiento_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.json`,JSON.stringify({app:'pm_planta',v:1,fecha:new Date().toISOString(),templates:S.templates,executions:S.executions,interventions:S.interventions}))},
- wipe(){confirmBox(sb?'¿Borrar los datos guardados en este equipo? Lo que no se haya enviado se perderá; lo ya sincronizado se vuelve a descargar.':'¿Borrar todos los planes, mantenimientos e intervenciones de este equipo? Descarga un respaldo antes.','Borrar',async()=>{for(const s of STORES)await DB.clear(s);S.templates=[];S.executions=[];S.interventions=[];S.dirty.clear();try{localStorage.removeItem('pm_lastpull')}catch(e){}render();pill();toast('Datos borrados');sync(false)})},
+ backup(){const d=new Date();saveFile(`respaldo_mantenimiento_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.json`,JSON.stringify({app:'pm_planta',v:1,fecha:new Date().toISOString(),templates:S.templates,executions:S.executions,interventions:S.interventions,backlog:S.backlog}))},
+ wipe(){confirmBox(sb?'¿Borrar los datos guardados en este equipo? Lo que no se haya enviado se perderá; lo ya sincronizado se vuelve a descargar.':'¿Borrar todos los planes, mantenimientos e intervenciones de este equipo? Descarga un respaldo antes.','Borrar',async()=>{for(const s of STORES)await DB.clear(s);S.templates=[];S.executions=[];S.interventions=[];S.backlog=[];S.dirty.clear();try{localStorage.removeItem('pm_lastpull')}catch(e){}render();pill();toast('Datos borrados');sync(false)})},
  zoom(el){modal(`<img src="${el.getAttribute('src')}" alt="Imagen ampliada"><div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" data-act="mclose">Cerrar</button></div>`)},
  delph(el){const arr=el.dataset.o==='run'?curItem().fotos:S.editI.fotos;arr.splice(+el.dataset.i,1);if(el.dataset.o==='run')saveRun(true);render()},
  dupT(el){if(!can.plans())return deny();const t=clone(S.templates.find(x=>x.id===el.dataset.id));t.id=uid();t._new=true;delete t.ejemplo;delete t.dirty;delete t.upd;t.nombre+=' (copia)';t.items.forEach(i=>i.id=uid());S.editT=t;S.view='editor';render();scrollTo(0,0);toast('Copia creada: cambia el nombre y el equipo, y guarda.')},
@@ -924,6 +980,19 @@ const A={
   <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Crear planes</button></div>`,
   async()=>{if(!impPlans.length){toast('No se encontraron planes con puntos.');return false}for(const p of impPlans){await DB.put('templates',p);S.templates.push(p)}const n=impPlans.length;impPlans=[];setTimeout(()=>{render();toast(n+(n>1?' planes creados':' plan creado'))},0)})},
  tplCsv(){saveFile('plantilla_planes_mantenimiento.csv',csv([COLS,['PM Prensa P-04','Prensa hidráulica','P-04','Línea 1','Mensual','Sistema neumático','Revisar fugas en mangueras y conexiones','Sin fugas audibles'],['','','','','','','Verificar presión de trabajo','6 bar ±0,5'],['','','','','','Sistema hidráulico','Revisar nivel de aceite','Entre mínimo y máximo'],['','','','','','Pruebas funcionales','Probar parada de emergencia','Detención inmediata'],['','','','','','','Probar cortina de seguridad','Detiene el ciclo'],['PM Compresor','Compresor de aire','C-01','Sala de compresores','Semanal','','Purgar condensado del estanque','Sale aire seco al final']]))},
+ newB(){if(!can.bk())return deny();S.editB={id:uid(),_new:true,origen:'Manual',detectado:nowLocal(),plan:'',equipo:'',codigo:'',area:'',seccion:'',punto:'',trabajo:'',prioridad:'Media',responsable:'',compromiso:'',estado:'Pendiente',termino:'',notas:[],detectadoPor:ls.get('pm_tec')||''};render();scrollTo(0,0);$('#b-tr').focus()},
+ editB(el){if(!can.bk())return deny();S.editB=clone(S.backlog.find(b=>b.id===el.dataset.id));render();scrollTo(0,0)},
+ cancelB(){S.editB=null;render()},
+ async saveB(){if(!can.bk())return deny();const f=S.editB;if(!(f.trabajo||'').trim()&&!f.punto)return toast('Describe el trabajo requerido.');
+  const nota=$('#b-nota').value.trim();const por=(session&&session.user.email)||ls.get('pm_tec')||'';
+  const prev=S.backlog.find(b=>b.id===f.id);const ch=[];if(prev){if(prev.estado!==f.estado)ch.push('Estado: '+f.estado);if(prev.responsable!==f.responsable&&f.responsable)ch.push('Responsable: '+f.responsable);if(prev.compromiso!==f.compromiso&&f.compromiso)ch.push('Compromiso: '+dmy(f.compromiso))}else ch.push('Creado');
+  f.notas=f.notas||[];if(ch.length||nota)f.notas.push({fecha:new Date().toISOString(),por,texto:[ch.join(' · '),nota].filter(Boolean).join(' — ')});
+  if(f.estado==='Terminado'&&!f.termino)f.termino=todayStr();if(f.estado!=='Terminado')f.termino='';
+  const isNew=f._new;delete f._new;await DB.put('backlog',f);upsert(S.backlog,f);S.editB=null;render();toast(isNew?'Trabajo agregado':'Seguimiento guardado')},
+ delB(){if(!can.del())return deny();const id=S.editB.id;confirmBox('¿Eliminar este trabajo de la lista? Si solo no se hará, mejor márcalo como «Cancelado».','Eliminar',async()=>{await DB.remove('backlog',id);S.backlog=S.backlog.filter(b=>b.id!==id);S.editB=null;render()})},
+ csvB(){const l=bkFiltered();if(!l.length)return toast('No hay trabajos para exportar.');
+  saveFile(`trabajos_pendientes_${todayStr()}.csv`,csv([['Prioridad','Estado','Trabajo requerido','Equipo','Código','Área','Plan / origen','Sección','Punto del checklist','Detectado','Detectado por','Responsable','Fecha comprometida','Días de atraso','Fecha real de término','Última nota','Historial de seguimiento'],
+   ...l.map(b=>{const ns=b.notas||[];return[b.prioridad,b.estado,b.trabajo,b.equipo,b.codigo,b.area,b.origen==='PM'?b.plan:'Ingreso manual',b.seccion,b.punto,dmy(b.detectado),b.detectadoPor,b.responsable,b.compromiso?dmy(b.compromiso):'',lateDays(b)||'',b.termino?dmy(b.termino):'',ns.length?ns[ns.length-1].texto:'',ns.map(n=>fmt(n.fecha)+(n.por?' ('+n.por+')':'')+': '+n.texto).join(' | ')]})]))},
  mclose(){closeModal()},
  saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
@@ -950,6 +1019,8 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(d.if)S.editI[d.if]=t.value;
  else if(t.id==='m-list'){{const it=rowsToItems(t.value),ns=new Set(it.map(x=>x.seccion).filter(Boolean)).size;$('#m-cnt').textContent=(it.planName?'Plan: '+it.planName+' · ':'')+(n=>n+(n===1?' punto':' puntos'))(it.length)+(ns?` en ${ns} ${ns===1?'sección':'secciones'}`:'')}}
  else if(t.id==='m-imp'){impPreview(t.value)}
+ else if(d.bk&&S.editB){S.editB[d.bk]=t.value;if(d.bk==='estado'&&t.value==='Terminado'&&!S.editB.termino){S.editB.termino=todayStr();const ft=$('#b-ft');if(ft)ft.value=S.editB.termino}}
+ else if(d.bf){S.bf[d.bf]=t.value;$('#blist').innerHTML=bkList()}
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;
