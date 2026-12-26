@@ -582,7 +582,11 @@ async function saveFile(name,data){
 const CFG=(()=>{const c=window.PM_CONFIG||{};let o={};try{o=JSON.parse(ls.get('pm_cfg')||'{}')}catch(e){}return{url:o.url||c.supabaseUrl||'',key:o.key||c.supabaseAnonKey||''}})();
 const T='pm_records',BUCKET='pm-fotos';
 let sb=null,session=null,syncing=false,syncErr='',lastSync=ls.get('pm_lastsync')||'';
-if(!inArt&&window.supabase&&CFG.url&&CFG.key){try{sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'pm-auth'}})}catch(e){sb=null}}
+let cfgErr='';
+if(CFG.url||CFG.key){if(/^sb_secret_/i.test(CFG.key)||/^sb_secret_/i.test(CFG.url))cfgErr='En config.js hay una clave SECRETA (sb_secret_…). No se usa por seguridad: revócala en Supabase y usa la clave publishable.';
+ else if(!/^https:\/\/[^\s/]+\.[^\s/]+/.test(CFG.url))cfgErr='La URL del proyecto en config.js no es válida. Debe ser la Project URL, por ejemplo https://xxxx.supabase.co (no una clave).';
+ else if(!CFG.key)cfgErr='Falta la clave pública (publishable) en config.js.'}
+if(!inArt&&!cfgErr&&window.supabase&&CFG.url&&CFG.key){try{sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'pm-auth'}})}catch(e){sb=null;cfgErr='No se pudo conectar con los datos de config.js: '+(e.message||e)}}
 /* niveles: admin = todo · planificador = planes · tecnico = ejecutar, historial e intervenciones */
 let ROL=ls.get('pm_rol')||'';
 const ROLES={admin:'Administrador',planificador:'Planificador',tecnico:'Técnico'};
@@ -602,7 +606,8 @@ function respField(id,cur,attr,ph){const names=sb?peopleNames():[];
  return`<select id="${id}" ${attr} data-resp="1"><option value="">Selecciona…</option>${names.map(n=>`<option ${n===cur?'selected':''}>${esc(n)}</option>`).join('')}<option value="__otro" ${other?'selected':''}>Otro (escribir)…</option></select><input id="${id}-otro" ${attr} value="${other?esc(cur):''}" placeholder="${esc(ph||'Nombre')}" style="margin-top:8px;display:${other?'block':'none'}">`}
 const respVal=id=>{const el=$('#'+id);if(!el)return'';return el.value==='__otro'?($('#'+id+'-otro')||{}).value||'':el.value};
 function pill(){const n=$('#net');if(!n)return;const on=navigator.onLine,p=S.dirty.size;let t,bad=!on;
- if(!sb)t=on?'En línea':'Sin conexión · datos guardados en el equipo';
+ if(!sb&&cfgErr){t='Nube sin configurar';bad=true}
+ else if(!sb)t=on?'En línea':'Sin conexión · datos guardados en el equipo';
  else if(!on)t='Sin conexión'+(p?` · ${p} por enviar`:' · datos guardados');
  else if(syncing)t='Sincronizando…';
  else if(!session){t='Inicia sesión para sincronizar';bad=true}
@@ -963,7 +968,7 @@ V.respaldo=()=>`<h2 class="s" style="margin-top:0">Sincronización</h2>${syncCar
  <p class="note">Restaurar combina el respaldo con lo existente: los registros con el mismo identificador se reemplazan.${sb?' Borrar los datos de este equipo no borra nada de la base compartida: se vuelven a descargar en la próxima sincronización.':''}</p></div>`;
 function syncCard(){
  if(inArt)return`<div class="card" style="margin-top:12px"><p style="margin:0">Esta vista de demostración guarda los datos solo en este equipo. La sincronización entre técnicos funciona en la versión instalable publicada en GitHub Pages.</p></div>`;
- if(!sb)return`<div class="card" style="margin-top:12px"><p style="margin-top:0"><b>Sin configurar.</b> Ingresa los datos de tu proyecto Supabase (Project Settings → API) o déjalos escritos en el archivo <code>config.js</code> para que todos los equipos los tengan.</p>
+ if(!sb)return`${cfgErr?`<div class="card" style="margin-top:12px;border-color:var(--r)"><p style="margin:0;color:var(--r)"><b>Los datos no se están guardando en la nube.</b> ${esc(cfgErr)}</p></div>`:''}<div class="card" style="margin-top:12px"><p style="margin-top:0"><b>Sin configurar.</b> Ingresa los datos de tu proyecto Supabase (Project Settings → API) o déjalos escritos en el archivo <code>config.js</code> para que todos los equipos los tengan.</p>
   <label for="c-url">URL del proyecto</label><input id="c-url" placeholder="https://xxxx.supabase.co" value="${esc(CFG.url)}"><label for="c-key">Clave pública (anon / publishable)</label><input id="c-key" value="${esc(CFG.key)}">
   <div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn p" data-act="saveCfg">Guardar y conectar</button></div></div>`;
  if(!session)return`<div class="card" style="margin-top:12px"><p style="margin-top:0">Inicia sesión con el usuario que te entregó el administrador. Solo se necesita una vez por equipo y requiere internet.</p>
@@ -1174,7 +1179,7 @@ const A={
   if(!navigator.onLine)return toast('Necesitas internet para descargar los manuales.');let ok=0;for(const m of ms){toast(`Descargando ${ok+1} de ${ms.length}…`);try{await cacheManual(m);ok++}catch(e){}}
   $('#mlist').innerHTML=manList();toast(`${ok} de ${ms.length} manuales disponibles sin conexión`)},
  mclose(){closeModal()},
- saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
+ saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(/^sb_secret_/i.test(k))return toast('Esa es la clave SECRETA: no la uses aquí. Usa la clave publishable (sb_publishable_…).');if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
  async login(){const em=$('#l-em').value.trim(),pw=$('#l-pw').value;if(!em||!pw)return toast('Ingresa correo y contraseña.');if(!navigator.onLine)return toast('Necesitas internet para iniciar sesión.');
   const{data,error}=await sb.auth.signInWithPassword({email:em,password:pw});if(error)return toast('No se pudo iniciar sesión: '+(error.message==='Invalid login credentials'?'correo o contraseña incorrectos':/fetch|network/i.test(error.message)?'no hay conexión con el servidor':error.message));
