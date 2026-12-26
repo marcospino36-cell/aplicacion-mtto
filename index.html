@@ -650,7 +650,7 @@ async function push(){const items=[];
 async function applyRow(row){const s=row.kind;if(!STORES.includes(s))return false;const loc=await DB.get(s,row.id);
  if(loc&&(loc.upd||0)>=+row.client_upd)return false;
  let rec;if(row.deleted)rec={id:row.id,_del:true,upd:+row.client_upd,dirty:false};
- else{const data=await walk(row.data,v=>fetchPhoto(v.slice(3)),'sb:');rec={...data,id:row.id,upd:+row.client_upd,dirty:false}}
+ else{const data=s==='templates'?await walk(row.data,v=>fetchPhoto(v.slice(3)),'sb:'):row.data;rec={...data,id:row.id,upd:+row.client_upd,dirty:false}}
  await DB.putRaw(s,rec);S.dirty.delete(s+':'+row.id);
  const arr=S[s],i=arr.findIndex(x=>x.id===row.id);if(rec._del){if(i>=0)arr.splice(i,1)}else{i>=0?arr[i]=rec:arr.push(rec)}
  if(S.run&&S.run.id===row.id&&rec._del)S.run=null;return true}
@@ -665,11 +665,47 @@ async function sync(manual){if(!sb||syncing)return;
  if(!session){try{const r=await sb.auth.getSession();session=r.data&&r.data.session}catch(e){}}
  if(!session){pill();if(manual)toast('Inicia sesión para sincronizar.');return}
  syncing=true;syncErr='';pill();let up=0,down=0;rejected=0;schemaMissing=false;
- try{await fetchRole();await fetchPeople();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();if(down)await ensureBacklog();if(schemaMissing){syncErr='Hay registros sin sincronizar: falta ejecutar en Supabase el último script SQL (supabase_manuales.sql)';if(manual)toast(syncErr)}lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
+ try{await fetchRole();await fetchPeople();if(ROL==='none'){syncErr='Tu usuario no tiene un nivel asignado';if(manual)toast('Tu usuario no tiene un nivel asignado. Pide acceso al administrador.');return}up=await push();if(rejected)toast(`${rejected} ${rejected===1?'cambio no se envió':'cambios no se enviaron'}: tu nivel no lo permite. Se dejó la versión compartida.`);down=await pull();if(down)await ensureBacklog();const freed=await compact();if(freed)down+=freed;setTimeout(fillThumbs,500);if(schemaMissing){syncErr='Hay registros sin sincronizar: falta ejecutar en Supabase el último script SQL (supabase_manuales.sql)';if(manual)toast(syncErr)}lastSync=new Date().toISOString();ls.set('pm_lastsync',lastSync);if(manual)toast(`Sincronizado · ${up} enviados, ${down} recibidos`)}
  catch(e){syncErr=(e&&(e.message||e.error_description))||'error de conexión';if(/fetch|network/i.test(syncErr))syncErr='no hay conexión con el servidor';if(/JWT|token|auth/i.test(syncErr)){session=null}if(manual)toast('No se pudo sincronizar: '+syncErr)}
  finally{syncing=false;pill();
   const busy=document.activeElement&&/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if((down||S.view==='respaldo')&&['planes','historial','inter','pend','rep','man','respaldo'].includes(S.view)&&!S.editI&&!S.editB&&!S.editP&&!S.editM&&!busy&&!$('#modal').classList.contains('on'))render()}}
+
+/* ---------- nube primero: fotos solo en la nube una vez sincronizadas ---------- */
+const LIGHT=['executions','interventions','backlog','parts'];
+const OFFPH=()=>ls.get('pm_offph')||'mini';
+const thumbs=new Map();
+async function loadThumbs(){try{for(const k of await DB.fileKeys()){if(String(k).startsWith('th:')){const f=await DB.getFile(k);if(f&&f.d)thumbs.set(k.slice(3),f.d)}}}catch(e){}}
+function makeThumb(d,max=420,q=.62){return new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.naturalWidth,im.naturalHeight));const c=document.createElement('canvas');c.width=Math.round(im.naturalWidth*k);c.height=Math.round(im.naturalHeight*k);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',q))};im.onerror=()=>res(null);im.src=d})}
+async function saveThumb(path,d){if(OFFPH()==='none'||thumbs.has(path))return;const v=OFFPH()==='full'?d:await makeThumb(d);if(!v)return;thumbs.set(path,v);await DB.putFile({id:'th:'+path,d:v})}
+async function clearThumbs(){for(const k of [...thumbs.keys()])await DB.delFile('th:'+k);thumbs.clear()}
+const collect=(o,pre,out=[])=>{if(typeof o==='string'){if(o.startsWith(pre))out.push(o)}else if(Array.isArray(o))o.forEach(x=>collect(x,pre,out));else if(o&&typeof o==='object')Object.values(o).forEach(x=>collect(x,pre,out));return out};
+let filling=false;
+async function fillThumbs(){if(filling||OFFPH()==='none'||!sb||!session||!navigator.onLine)return;filling=true;
+ try{const need=[...new Set(LIGHT.flatMap(s=>collect(S[s],'sb:')).map(r=>r.slice(3)))].filter(p=>!thumbs.has(p));
+  for(const p of need){if(!navigator.onLine||OFFPH()==='none')break;try{const{data}=await sb.storage.from(BUCKET).download(p);if(!data)continue;const d=await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(data.type&&data.type.startsWith('image/')?data:new Blob([data],{type:'image/jpeg'}))});await saveThumb(p,d);
+   document.querySelectorAll('img[data-sb]').forEach(im=>{if(im.dataset.sb===p&&im.src.startsWith('data:image/svg'))im.src=thumbs.get(p)})}catch(e){}}}
+ finally{filling=false}}
+async function compact(){if(!sb||!session)return 0;let n=0;
+ for(const s of LIGHT){const locals=(await DB.all(s)).filter(r=>!r.dirty&&!r._del&&JSON.stringify(r).includes('"data:image/'));
+  for(let i=0;i<locals.length;i+=50){const chunk=locals.slice(i,i+50);const{data,error}=await sb.from(T).select('id,data,client_upd,deleted').in('id',chunk.map(r=>r.id));if(error)throw error;
+   for(const row of data){const loc=chunk.find(r=>r.id===row.id);if(!loc||row.deleted||+row.client_upd!==loc.upd||!row.data||typeof row.data!=='object'||!Object.keys(row.data).length||JSON.stringify(row.data).includes('"data:image/'))continue;
+    const cur=await DB.get(s,row.id);if(!cur||cur.dirty||cur.upd!==loc.upd)continue;
+    if(OFFPH()!=='none'){const refs=new Set(collect(row.data,'sb:').map(r=>r.slice(3)));for(const d of collect(loc,'data:image/')){const p=`${loc.id}/${hash(d)}.${d.startsWith('data:image/png')?'png':'jpg'}`;if(refs.has(p))await saveThumb(p,d)}}
+    const rec={...row.data,id:row.id,upd:loc.upd,dirty:false};await DB.putRaw(s,rec);const arr=S[s],k=arr.findIndex(x=>x.id===row.id);if(k>=0)arr[k]=rec;n++}}}
+ return n}
+const CLOUD_PH='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#e7ecea"/><path d="M62 128h80a22 22 0 0 0 2-44 32 32 0 0 0-61-8 24 24 0 0 0-21 52z" fill="#9fb1a8"/><text x="100" y="168" font-family="Arial" font-size="17" text-anchor="middle" fill="#5b6470">Foto en la nube</text></svg>');
+const imgSrc=p=>{p=String(p||'');if(!p.startsWith('sb:'))return`src="${p}"`;const k=p.slice(3),t=thumbs.get(k);return t?`src="${t}" data-sb="${esc(k)}" data-h="1"`:`src="${CLOUD_PH}" data-sb="${esc(k)}"`};
+const objUrls=new Map();let hydQ=[],hydBusy=0;
+function hydrate(){if(!sb||!session||!navigator.onLine)return;document.querySelectorAll('img[data-sb]:not([data-h])').forEach(im=>{const p=im.dataset.sb;im.dataset.h='1';if(objUrls.has(p)){im.src=objUrls.get(p);return}if(!hydQ.includes(p))hydQ.push(p)});pump()}
+function pump(){while(hydBusy<3&&hydQ.length){const p=hydQ.shift();hydBusy++;sb.storage.from(BUCKET).download(p).then(({data})=>{if(data){const u=URL.createObjectURL(data);objUrls.set(p,u);document.querySelectorAll('img[data-sb]').forEach(im=>{if(im.dataset.sb===p)im.src=u})}}).catch(()=>{}).finally(()=>{hydBusy--;pump()})}}
+let hydT;new MutationObserver(()=>{clearTimeout(hydT);hydT=setTimeout(hydrate,60)}).observe(document.documentElement,{childList:true,subtree:true});
+addEventListener('online',()=>{document.querySelectorAll('img[data-sb][data-h]').forEach(im=>{if(!objUrls.has(im.dataset.sb))delete im.dataset.h});hydrate()});
+async function withPhotos(rec){if(!JSON.stringify(rec).includes('"sb:'))return rec;let low=0,miss=0;
+ const local=v=>{const t=thumbs.get(v.slice(3));if(t){low++;return t}miss++;return v};
+ const out=(!sb||!navigator.onLine)?await walk(rec,async v=>local(v),'sb:'):(toast('Descargando fotos de la nube…'),await walk(rec,async v=>{try{return await fetchPhoto(v.slice(3))}catch(e){return local(v)}},'sb:'));
+ if(miss)setTimeout(()=>toast(`${miss} ${miss===1?'foto no está':'fotos no están'} en el equipo: se necesita internet para incluirlas.`),400);else if(low)setTimeout(()=>toast('PDF generado sin conexión: las fotos van en calidad reducida.'),400);
+ return out}
 
 /* ---------- utilidades UI ---------- */
 let tT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tT);tT=setTimeout(()=>t.style.display='none',3200)}
@@ -679,7 +715,7 @@ function closeModal(){$('#modal').classList.remove('on');$('#mbox').innerHTML=''
 function confirmBox(msg,okTxt,fn){modal(`<h3 style="font-size:21px">${esc(msg)}</h3><div class="row" style="margin-top:18px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">${esc(okTxt)}</button></div>`,fn)}
 function compress(file,max=1280,q=.72){return new Promise((res,rej)=>{const img=new Image();const u=URL.createObjectURL(file);img.onload=()=>{let w=img.naturalWidth,h=img.naturalHeight;const k=Math.min(1,max/Math.max(w,h));w=Math.round(w*k);h=Math.round(h*k);const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',q))};img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};img.src=u})}
 async function readPhotos(files){const out=[];for(const f of files){try{out.push(await compress(f))}catch(e){toast('No se pudo leer una imagen')}}return out}
-const photosHTML=(arr,owner)=>`<div class="ph">${(arr||[]).map((p,i)=>`<div><img src="${p}" alt="Foto ${i+1}" data-act="zoom"><button data-act="delph" data-o="${owner}" data-i="${i}" aria-label="Quitar foto">✕</button></div>`).join('')}</div>`;
+const photosHTML=(arr,owner)=>`<div class="ph">${(arr||[]).map((p,i)=>`<div><img ${imgSrc(p)} alt="Foto ${i+1}" data-act="zoom"><button data-act="delph" data-o="${owner}" data-i="${i}" aria-label="Quitar foto">✕</button></div>`).join('')}</div>`;
 const fileBtn=(label,key,multi=true)=>`<label class="btn sm fileb" style="margin:8px 0 0;font-weight:600">${label}<input type="file" accept="image/*" capture="environment" ${multi?'multiple':''} data-file="${key}"></label>`;
 const clone=o=>JSON.parse(JSON.stringify(o));
 
@@ -720,7 +756,7 @@ async function load(){
   for(const e of ex){const r={id:uid(),...e,fotos:[],ejemplo:true,creado:Date.now(),upd:0};await DB.putRaw('interventions',r);S.interventions.push(r)}
   ls.set('pm_seeded_i','1')}
  const h=(location.hash||'').slice(1);if(['planes','historial','inter','pend','rep','man','respaldo'].includes(h))S.view=h;
- await ensureBacklog();await refreshCached();render();pill();startSync()}
+ await ensureBacklog();await refreshCached();await loadThumbs();render();pill();startSync()}
 
 /* ---------- vistas ---------- */
 const V={};
@@ -868,7 +904,7 @@ function bkForm(f){const ph=(()=>{const e=f.execId&&S.executions.find(x=>x.id===
  <div><label for="b-fc">Fecha comprometida de término</label><input type="date" id="b-fc" data-bk="compromiso" value="${esc(f.compromiso)}"></div>
  <div><label for="b-es">Estado</label><select id="b-es" data-bk="estado">${BEST.map(x=>`<option ${f.estado===x?'selected':''}>${x}</option>`).join('')}</select></div>
  <div><label for="b-ft">Fecha real de término</label><input type="date" id="b-ft" data-bk="termino" value="${esc(f.termino)}"><p class="note">Se completa sola al marcar «Terminado».</p></div></div>
- ${ph.length?`<label>Fotos del mantenimiento (detección)</label><div class="ph">${ph.map((p,i)=>`<div><img src="${p}" alt="Foto ${i+1}" data-act="zoom"></div>`).join('')}</div>`:''}
+ ${ph.length?`<label>Fotos del mantenimiento (detección)</label><div class="ph">${ph.map((p,i)=>`<div><img ${imgSrc(p)} alt="Foto ${i+1}" data-act="zoom"></div>`).join('')}</div>`:''}
  <label>Fotos del seguimiento</label><p class="note" style="margin-top:0">Agrega fotos del avance, del repuesto o del trabajo terminado (antes y después).</p>${photosHTML(f.fotos,'bk')}${fileBtn('Tomar / subir foto','bk')}
  <label>Notas de seguimiento</label>${(f.notas||[]).length?`<ul style="margin:4px 0 8px;padding-left:20px">${f.notas.map(n=>`<li><span class="meta">${fmt(n.fecha)}${n.por?' · '+esc(n.por):''}</span><br>${esc(n.texto)}</li>`).join('')}</ul>`:'<p class="meta" style="margin:4px 0">Sin notas todavía.</p>'}
  <label for="b-nota">Agregar nota</label><textarea id="b-nota" data-bk="_nota" placeholder="Ej.: Se pidió cotización del repuesto; se programa para la detención del sábado">${esc(f._nota||'')}</textarea><p class="note">La nota y los cambios de estado, responsable o fecha quedan registrados con fecha y usuario al guardar.</p>
@@ -890,7 +926,7 @@ function partList(){const l=partsFiltered(),n=l.length,shown=l.slice(0,S.plim);
  if(!S.parts.length)return`<p class="meta" style="margin-top:14px">Aún no hay repuestos.${can.parts()?' Agrégalos con «+ Nuevo repuesto» o cárgalos de una vez con «Importar desde Excel».':''}</p>`;
  return`<div class="row" style="margin-top:12px"><span class="meta">${n} de ${S.parts.length} repuestos</span><span class="sp"></span><button class="btn sm p" data-act="csvP">Exportar a Excel (CSV)</button></div>
  <div class="grid">${shown.map(p=>`<div class="card" style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:12px;align-items:start">
-  ${(p.fotos||[]).length?`<img src="${p.fotos[0]}" alt="${esc(p.nombre)}" data-act="zoom" style="width:96px;height:96px;object-fit:cover;border-radius:10px;cursor:zoom-in">`:'<div style="width:96px;height:96px;border-radius:10px;border:2px dashed var(--line);display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center">Sin foto</div>'}
+  ${(p.fotos||[]).length?`<img ${imgSrc(p.fotos[0])} alt="${esc(p.nombre)}" data-act="zoom" style="width:96px;height:96px;object-fit:cover;border-radius:10px;cursor:zoom-in">`:'<div style="width:96px;height:96px;border-radius:10px;border:2px dashed var(--line);display:grid;place-items:center;color:var(--mut);font-size:13px;text-align:center">Sin foto</div>'}
   <div><h3 style="font-size:17px;margin-bottom:2px">${esc(p.nombre)}</h3>${p.descripcion?`<div style="font-size:15px">${esc(p.descripcion)}</div>`:''}
   <div class="meta" style="margin-top:4px">${p.sap?'SAP <b>'+esc(p.sap)+'</b>':''}${p.parte?(p.sap?' · ':'')+'N° parte '+esc(p.parte):''}${p.exParte?' · Ex '+esc(p.exParte):''}</div>
   <div style="margin-top:6px">${(p.equipos||[]).map(e=>`<span class="tag">${esc(e)}</span>`).join('')}</div>
@@ -905,7 +941,7 @@ function partForm(f){const ro=!can.parts();const dis=ro?'disabled':'';
  <label for="p-des">Descripción</label><textarea id="p-des" data-pk="descripcion" placeholder="Ej.: Rodamiento 6002 2RS" ${dis}>${esc(f.descripcion)}</textarea>
  <label for="p-eq-in">Equipos donde se usa</label><div style="margin-bottom:6px">${(f.equipos||[]).map((e,i)=>`<span class="tag" style="font-size:14px;padding:4px 6px 4px 10px">${esc(e)}${ro?'':` <button class="btn sm" style="min-height:26px;padding:0 8px;border:0;background:none" data-act="rmEq" data-i="${i}" aria-label="Quitar ${esc(e)}">✕</button>`}</span>`).join('')||'<span class="meta">Ninguno todavía</span>'}</div>
  ${ro?'':`<div class="row"><input id="p-eq-in" list="eqopts" placeholder="Escribe o elige un equipo" style="flex:1"><button class="btn" data-act="addEq">Agregar equipo</button></div><datalist id="eqopts">${eqOptions().map(x=>`<option value="${esc(x)}">`).join('')}</datalist><p class="note">Puedes agregar uno o varios equipos.</p>`}
- <label>Fotografía del componente</label>${ro?`<div class="ph">${(f.fotos||[]).map((p,i)=>`<div><img src="${p}" alt="Foto ${i+1}" data-act="zoom"></div>`).join('')}</div>${(f.fotos||[]).length?'':'<p class="meta">Sin foto.</p>'}`:photosHTML(f.fotos,'part')+fileBtn('Tomar / subir foto','part')}
+ <label>Fotografía del componente</label>${ro?`<div class="ph">${(f.fotos||[]).map((p,i)=>`<div><img ${imgSrc(p)} alt="Foto ${i+1}" data-act="zoom"></div>`).join('')}</div>${(f.fotos||[]).length?'':'<p class="meta">Sin foto.</p>'}`:photosHTML(f.fotos,'part')+fileBtn('Tomar / subir foto','part')}
  <div class="row" style="margin-top:16px">${!f._new&&can.del()?'<button class="btn d" data-act="delP">Eliminar</button>':''}<span class="sp"></span><button class="btn" data-act="cancelP">${ro?'Cerrar':'Cancelar'}</button>${ro?'':'<button class="btn p" data-act="saveP">Guardar repuesto</button>'}</div></div>`}
 const PCOLS=['Código SAP','N° de parte','Ex N° de parte','Nombre','Descripción','Equipos'];
 function rowsToParts(txt){const rows=parseRows(txt).filter(r=>r.some(x=>x&&x.trim()));if(!rows.length)return[];
@@ -923,7 +959,7 @@ const MTIPOS=['Eléctrico','Mecánico','Operacional','Neumático / hidráulico',
 const MCOL={'Eléctrico':'#c77700','Mecánico':'#1f6feb','Operacional':'#00a862','Neumático / hidráulico':'#7a3cd6','Otro':'#6b7280'};
 const MBUCKET='pm-manuales';
 let cachedSet=new Set();
-async function refreshCached(){try{cachedSet=new Set(await DB.fileKeys())}catch(e){}}
+async function refreshCached(){try{cachedSet=new Set((await DB.fileKeys()).filter(k=>!String(k).startsWith('th:')))}catch(e){}}
 const fmtSize=b=>!b?'':b<1048576?Math.max(1,Math.round(b/1024))+' KB':(b/1048576).toFixed(1)+' MB';
 const eqKey=t=>[t.codigo,t.equipo].filter(Boolean).join(' ').trim();
 const manFor=k=>S.manuals.filter(m=>m.equipo===k);
@@ -961,10 +997,11 @@ function openBlob(blob,name){const u=URL.createObjectURL(blob);let w=null;try{w=
 async function cacheManual(m){const{data,error}=await sb.storage.from(MBUCKET).download(m.archivo.path);if(error)throw new Error(error.message||'error');await DB.putFile({id:m.archivo.path,blob:data,name:m.archivo.name,size:data.size});cachedSet.add(m.archivo.path)}
 
 V.respaldo=()=>`<h2 class="s" style="margin-top:0">Sincronización</h2>${syncCard()}
- <h2 class="s">Datos en este equipo</h2>
- <div class="card" style="margin-top:12px"><p style="margin-top:0">La aplicación guarda todo <b>en este equipo</b>, por eso funciona sin internet.${sb?' Cuando hay señal, envía lo nuevo a la base compartida y recibe lo registrado por los demás.':' Descarga un respaldo con frecuencia.'}</p>
+ <h2 class="s">${sb?'Espacio en este equipo':'Datos en este equipo'}</h2>
+ <div class="card" style="margin-top:12px"><p style="margin-top:0">${sb?'La base de datos oficial está <b>en la nube</b>. Este equipo guarda solo lo necesario para trabajar sin señal y lo que falta por enviar; las fotos se borran del equipo apenas quedan en la nube.':'La aplicación guarda todo <b>en este equipo</b>, por eso funciona sin internet. Descarga un respaldo con frecuencia.'}</p>
  <div class="kp"><div><b>${S.templates.length}</b>planes</div><div><b>${S.executions.filter(e=>e.estado==='fin').length}</b>PM finalizados</div><div><b>${S.interventions.length}</b>intervenciones</div><div><b id="usage">—</b>espacio usado</div></div>
- <div class="row"><button class="btn" data-act="backup">Descargar respaldo (.json)</button><label class="btn fileb">Restaurar respaldo<input type="file" accept=".json,application/json" data-file="restore"></label><span class="sp"></span><button class="btn d" data-act="wipe">Borrar datos de este equipo</button></div>
+ ${sb?`<div class="row" style="margin-bottom:10px"><button class="btn p" data-act="freeSpace">Liberar espacio ahora</button>${cachedSet.size?`<button class="btn" data-act="clrManFiles">Quitar manuales guardados (${cachedSet.size})</button>`:''}</div><label for="offph" style="margin-top:0">Fotos disponibles sin conexión</label><select id="offph" data-offph="1"><option value="mini" ${OFFPH()==='mini'?'selected':''}>Miniaturas (recomendado · ~20 KB por foto)</option><option value="full" ${OFFPH()==='full'?'selected':''}>Calidad completa (ocupa más espacio)</option><option value="none" ${OFFPH()==='none'?'selected':''}>Ninguna (solo con internet)</option></select>
+ <p class="note" style="margin:6px 0 12px">Las fotos en calidad completa quedan en la nube. ${OFFPH()==='none'?'Sin conexión no se verán las fotos ya sincronizadas.':OFFPH()==='mini'?'En el equipo queda una miniatura de cada foto para verla sin internet; al ampliarla con señal se carga la original.':'En el equipo queda cada foto completa: se ven igual sin internet, pero ocupa más espacio.'} Hoy hay <b>${thumbs.size}</b> ${thumbs.size===1?'foto guardada':'fotos guardadas'} para uso sin conexión (~${(()=>{let b=0;thumbs.forEach(v=>b+=v.length*.75);return b<1048576?Math.round(b/1024)+' KB':(b/1048576).toFixed(1)+' MB'})()}).</p>`:''}<div class="row"><button class="btn" data-act="backup">Descargar respaldo (.json)</button><label class="btn fileb">Restaurar respaldo<input type="file" accept=".json,application/json" data-file="restore"></label><span class="sp"></span><button class="btn d" data-act="wipe">Borrar datos de este equipo</button></div>
  <p class="note">Restaurar combina el respaldo con lo existente: los registros con el mismo identificador se reemplazan.${sb?' Borrar los datos de este equipo no borra nada de la base compartida: se vuelven a descargar en la próxima sincronización.':''}</p></div>`;
 function syncCard(){
  if(inArt)return`<div class="card" style="margin-top:12px"><p style="margin:0">Esta vista de demostración guarda los datos solo en este equipo. La sincronización entre técnicos funciona en la versión instalable publicada en GitHub Pages.</p></div>`;
@@ -1071,7 +1108,7 @@ const A={
   e.obs=$('#fo').value;e.fin=$('#ff').value||nowLocal();if(sigDirty)e.firma=$('#sig').toDataURL('image/png');e.estado='fin';await saveRun(true);
   toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}
   S.run=null;await ensureBacklog();S.view='historial';render();const nb=e.items.filter(i=>i.est==='plan').length;if(nb)setTimeout(()=>toast(nb+(nb===1?' trabajo mayor quedó':' trabajos mayores quedaron')+' en Pendientes'),3400)},
- async pdfEx(el){const e=S.executions.find(x=>x.id===el.dataset.id);toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}},
+ async pdfEx(el){const e=await withPhotos(S.executions.find(x=>x.id===el.dataset.id));toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}},
  csvPend(){const rows=[['Fecha','Plan','Equipo','Código','Técnico','Sección','Punto','Comentario','Prioridad']];S.executions.filter(e=>e.estado==='fin').forEach(e=>e.items.filter(i=>i.est==='plan').forEach(i=>rows.push([fmt(e.fin),e.plan.nombre,e.plan.equipo,e.plan.codigo,e.tecnico,i.seccion||'',i.titulo,i.com,i.prio])));if(rows.length<2)return toast('No hay trabajos pendientes registrados.');saveFile('trabajos_a_planificar.csv',csv(rows))},
  newI(){if(!can.inter())return deny();S.editI={id:uid(),_new:true,titulo:'',responsable:myName(),equipo:'',tipo:'Mecánica',inicio:nowLocal(),fin:'',problema:'',accion:'',fotos:[]};render();scrollTo(0,0);$('#i-tit').focus()},
  editI(el){if(!can.inter())return deny();S.editI=clone(S.interventions.find(r=>r.id===el.dataset.id));render();scrollTo(0,0)},
@@ -1081,10 +1118,11 @@ const A={
  delI(el){if(!can.del())return deny();confirmBox('¿Eliminar esta intervención del historial?','Eliminar',async()=>{await DB.remove('interventions',el.dataset.id);S.interventions=S.interventions.filter(r=>r.id!==el.dataset.id);render()})},
  csvI(){const l=interFiltered();if(!l.length)return toast('No hay datos para exportar.');saveFile('historial_intervenciones.csv',csv([['Inicio','Término','Duración (min)','Título','Responsable','Equipo/área','Tipo','Estado','Problema','Acción'],...l.map(r=>[fmt(r.inicio),r.fin?fmt(r.fin):'',mins(r.inicio,r.fin)??'',r.titulo,r.responsable,r.equipo,r.tipo,r.fin?'Cerrada':'En curso',r.problema,r.accion])]))},
  async pdfI(){const l=interFiltered();if(!l.length)return toast('No hay datos para el PDF.');try{await saveFile('historial_intervenciones.pdf',pdfInter(l))}catch(e){toast('Error al crear el PDF')}},
- async pdfOneI(el){const r=S.interventions.find(x=>x.id===el.dataset.id);try{await saveFile('intervencion_'+slug(r.titulo)+'.pdf',pdfOne(r))}catch(e){toast('Error al crear el PDF')}},
+ async pdfOneI(el){const r=await withPhotos(S.interventions.find(x=>x.id===el.dataset.id));try{await saveFile('intervencion_'+slug(r.titulo)+'.pdf',pdfOne(r))}catch(e){toast('Error al crear el PDF')}},
  backup(){const d=new Date();saveFile(`respaldo_mantenimiento_${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}.json`,JSON.stringify({app:'pm_planta',v:1,fecha:new Date().toISOString(),templates:S.templates,executions:S.executions,interventions:S.interventions,backlog:S.backlog,parts:S.parts,manuals:S.manuals}))},
- wipe(){confirmBox(sb?'¿Borrar los datos guardados en este equipo? Lo que no se haya enviado se perderá; lo ya sincronizado se vuelve a descargar.':'¿Borrar todos los planes, mantenimientos e intervenciones de este equipo? Descarga un respaldo antes.','Borrar',async()=>{for(const s of STORES)await DB.clear(s);S.templates=[];S.executions=[];S.interventions=[];S.backlog=[];S.parts=[];S.manuals=[];S.dirty.clear();try{localStorage.removeItem('pm_lastpull')}catch(e){}render();pill();toast('Datos borrados');sync(false)})},
- zoom(el){modal(`<img src="${el.getAttribute('src')}" alt="Imagen ampliada"><div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" data-act="mclose">Cerrar</button></div>`)},
+ wipe(){confirmBox(sb?'¿Borrar los datos guardados en este equipo? Lo que no se haya enviado se perderá; lo ya sincronizado se vuelve a descargar.':'¿Borrar todos los planes, mantenimientos e intervenciones de este equipo? Descarga un respaldo antes.','Borrar',async()=>{for(const s of STORES)await DB.clear(s);S.templates=[];S.executions=[];S.interventions=[];S.backlog=[];S.parts=[];S.manuals=[];S.dirty.clear();await clearThumbs();try{localStorage.removeItem('pm_lastpull')}catch(e){}render();pill();toast('Datos borrados');sync(false)})},
+ zoom(el){const p=el.dataset.sb;if(p&&sb&&session&&navigator.onLine){const full=objUrls.get(p);if(full)setTimeout(()=>{const m=$('#mbox img');if(m)m.src=full},0);else sb.storage.from(BUCKET).download(p).then(({data})=>{if(!data)return;const u=URL.createObjectURL(data);objUrls.set(p,u);const m=$('#mbox img');if(m)m.src=u}).catch(()=>{})}
+  modal(`<img src="${el.getAttribute('src')}" alt="Imagen ampliada"><div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" data-act="mclose">Cerrar</button></div>`)},
  delph(el){const arr=el.dataset.o==='run'?curItem().fotos:el.dataset.o==='bk'?S.editB.fotos:el.dataset.o==='part'?S.editP.fotos:S.editI.fotos;arr.splice(+el.dataset.i,1);if(el.dataset.o==='run')saveRun(true);render()},
  dupT(el){if(!can.plans())return deny();const t=clone(S.templates.find(x=>x.id===el.dataset.id));t.id=uid();t._new=true;delete t.ejemplo;delete t.dirty;delete t.upd;t.nombre+=' (copia)';t.items.forEach(i=>i.id=uid());S.editT=t;S.view='editor';render();scrollTo(0,0);toast('Copia creada: cambia el nombre y el equipo, y guarda.')},
  addSec(){modal(`<h3 style="font-size:22px">Nueva sección</h3><label for="m-sec">Subtítulo</label><input id="m-sec" placeholder="Ej.: Pruebas funcionales"><p class="note">Después agrega los puntos de esta sección con «+ Agregar punto» o «Pegar lista de puntos».</p><div class="row" style="margin-top:14px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Crear sección</button></div>`,()=>{const v=$('#m-sec').value.trim();if(!v){toast('Escribe el subtítulo.');return false}const t=S.editT;const empty=t.items.length===1&&!t.items[0].titulo.trim();if(empty)t.items[0].seccion=v;else t.items.push({id:uid(),titulo:'',descripcion:'',ref:'',seccion:v});setTimeout(()=>{render();const l=document.querySelectorAll('[data-k=titulo]');l[l.length-1].focus()},0)})},
@@ -1154,7 +1192,7 @@ const A={
     if(sb){if(!navigator.onLine)return toast('Necesitas internet para subir el archivo.');toast('Subiendo archivo…');const btn=$('[data-act=saveM]');if(btn)btn.disabled=true;
      const{error}=await sb.storage.from(MBUCKET).upload(path,mFile,{contentType:mFile.type||'application/octet-stream',upsert:false});if(btn)btn.disabled=false;
      if(error)return toast('No se pudo subir: '+(/row-level|policy/i.test(error.message||'')?'tu nivel no permite subir manuales o falta ejecutar supabase_manuales.sql':error.message))}
-    await DB.putFile({id:path,blob:mFile,name:mFile.name,size:mFile.size});cachedSet.add(path);
+    if(!sb){await DB.putFile({id:path,blob:mFile,name:mFile.name,size:mFile.size});cachedSet.add(path)}
     f.archivo={path,name:mFile.name,size:mFile.size,type:mFile.type||''}}}
   delete f._modo;delete f._fname;delete f._fsize;mFile=null;const isNew=f._new;delete f._new;f.subido=f.subido||new Date().toISOString();f.subidoPor=f.subidoPor||myName();
   await DB.put('manuals',f);upsert(S.manuals,f);S.editM=null;render();toast(isNew?'Manual agregado':'Manual actualizado')},
@@ -1186,6 +1224,8 @@ const A={
   ls.set('pm_email',em);session=data.session;syncErr='';await fetchRole();await fetchPeople();render();sync(true)},
  async logout(){confirmBox('¿Cerrar sesión? Los datos quedan en el equipo, pero no se sincronizarán hasta volver a entrar.','Cerrar sesión',async()=>{try{await sb.auth.signOut({scope:'local'})}catch(e){}session=null;ROL='';ls.set('pm_rol','');S.users=null;render();pill()})},
  syncNow(){sync(true)},
+ async freeSpace(){if(!navigator.onLine)return toast('Necesitas internet para confirmar que todo está en la nube antes de liberar espacio.');await sync(true);render()},
+ clrManFiles(){confirmBox('¿Quitar de este equipo los manuales guardados para uso sin conexión? Siguen disponibles en la nube.','Quitar',async()=>{for(const k of [...cachedSet]){await DB.delFile(k)}cachedSet.clear();render();toast('Manuales quitados del equipo')})},
  reloadUsers(){S.users=null;render()},
  async addUser(){if(!can.users())return deny();const em=$('#u-em').value.trim().toLowerCase(),nom=$('#u-nom').value.trim(),rol=$('#u-rol').value;if(!nom)return toast('Escribe el nombre y apellido: es el que aparece en las listas de responsables.');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em))return toast('Revisa el correo.');
   const{error}=await sb.from('pm_users').upsert({email:em,nombre:nom,rol});if(error)return toast('No se pudo guardar: '+error.message);toast('Usuario agregado como '+ROLES[rol]);S.users=null;await fetchPeople();render()},
@@ -1216,6 +1256,7 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;
+ if(t.dataset.offph){const prev=OFFPH(),v=t.value;ls.set('pm_offph',v);if(v!==prev){await clearThumbs();toast(v==='none'?'Las fotos ya no se guardarán en este equipo':'Preparando fotos para uso sin conexión…');render();fillThumbs().then(()=>{if(S.view==='respaldo')render()})}return}
  if(t.dataset.unom){if(!can.users())return;const v=t.value.trim();const{error}=await sb.from('pm_users').update({nombre:v}).eq('email',t.dataset.unom);if(error)toast('No se pudo cambiar el nombre: '+error.message);else{toast('Nombre actualizado');await fetchPeople()}return}
  if(t.dataset.urol){if(!can.users())return;const{error}=await sb.from('pm_users').update({rol:t.value}).eq('email',t.dataset.urol);if(error){toast('No se pudo cambiar: '+error.message);S.users=null;render()}else toast('Nivel actualizado: '+ROLES[t.value]);return}if(t.dataset.sec&&S.view==='editor'){S.editT.items.forEach(x=>{if(x.seccion)x.seccion=x.seccion.trim()});render();return}if(!k||!t.files||!t.files.length)return;const files=[...t.files];t.value='';
  if(k==='man'){if(!S.editM)return;mFile=files[0];S.editM._fname=mFile.name;S.editM._fsize=mFile.size;render();return}
