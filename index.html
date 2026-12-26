@@ -1152,8 +1152,13 @@ const A={
  sigclr(){S.run.firma='';initSig()},
  async finalize(){const e=S.run;const pr=problems(e);if(pr.length)return toast(pr[0]);
   e.obs=$('#fo').value;e.fin=$('#ff').value||nowLocal();if(sigDirty)e.firma=$('#sig').toDataURL('image/png');e.estado='fin';await saveRun(true);
-  toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}
-  S.run=null;await ensureBacklog();S.view='historial';render();const nb=e.items.filter(i=>i.est==='plan').length;if(nb)setTimeout(()=>toast(nb+(nb===1?' trabajo mayor quedó':' trabajos mayores quedaron')+' en Pendientes'),3400)},
+  S.run=null;await ensureBacklog();S.view='historial';render();const c=counts(e),nb=c.plan;
+  modal(`<h3 style="font-size:22px">Mantenimiento finalizado</h3><p style="margin:6px 0 0"><b>${esc(e.plan.nombre)}</b><br><span class="meta">${esc([e.plan.codigo,e.plan.equipo].filter(Boolean).join(' '))} · ${esc(e.tecnico)} · ${fmt(e.fin)}</span></p>
+   <div class="sum" style="margin:14px 0"><div style="background:var(--g)"><b>${c.ok}</b>Buen estado</div><div style="background:var(--b)"><b>${c.rest}</b>Restablecidos</div><div style="background:var(--r)"><b>${c.plan}</b>A planificar</div></div>
+   ${nb?`<p class="note" style="margin:0 0 8px">${nb===1?'El trabajo mayor quedó':'Los '+nb+' trabajos mayores quedaron'} en la pestaña Pendientes.</p>`:''}
+   <p style="margin:0">¿Quieres descargar el informe PDF ahora? También puedes descargarlo después desde <b>Historial PM</b>.</p>
+   <div class="row" style="margin-top:16px"><span class="sp"></span><button class="btn" data-act="mclose">Después</button><button class="btn p" data-act="mok">Descargar PDF</button></div>`,
+   async()=>{toast('Generando PDF…');try{const r=await withPhotos(S.executions.find(x=>x.id===e.id)||e);await saveFile(fname(r),pdfPM(r))}catch(err){toast('Error al crear el PDF')}})},
  async pdfEx(el){const e=await withPhotos(S.executions.find(x=>x.id===el.dataset.id));toast('Generando PDF…');try{await saveFile(fname(e),pdfPM(e))}catch(err){toast('Error al crear el PDF')}},
  csvPend(){const rows=[['Fecha','Plan','Equipo','Código','Técnico','Sección','Punto','Comentario','Prioridad']];S.executions.filter(e=>e.estado==='fin').forEach(e=>e.items.filter(i=>i.est==='plan').forEach(i=>rows.push([fmt(e.fin),e.plan.nombre,e.plan.equipo,e.plan.codigo,e.tecnico,i.seccion||'',i.titulo,i.com,i.prio])));if(rows.length<2)return toast('No hay trabajos pendientes registrados.');saveFile('trabajos_a_planificar.csv',csv(rows))},
  newI(){if(!can.inter())return deny();S.editI={id:uid(),_new:true,titulo:'',responsable:myName(),equipo:'',tipo:'Mecánica',inicio:nowLocal(),fin:'',problema:'',accion:'',fotos:[]};render();scrollTo(0,0);$('#i-tit').focus()},
