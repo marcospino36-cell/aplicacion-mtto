@@ -711,7 +711,7 @@ async function withPhotos(rec){if(!JSON.stringify(rec).includes('"sb:'))return r
 let tT;function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(tT);tT=setTimeout(()=>t.style.display='none',3200)}
 let mOk=null;
 function modal(html,ok){$('#mbox').innerHTML=html;$('#modal').classList.add('on');mOk=ok||null;const f=$('#mbox input,#mbox textarea');f&&f.focus()}
-function closeModal(){$('#modal').classList.remove('on');$('#mbox').innerHTML='';mOk=null}
+let busyModal=false;function closeModal(){if(busyModal)return;$('#modal').classList.remove('on');$('#mbox').style.width='';$('#mbox').innerHTML='';mOk=null}
 function confirmBox(msg,okTxt,fn){modal(`<h3 style="font-size:21px">${esc(msg)}</h3><div class="row" style="margin-top:18px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">${esc(okTxt)}</button></div>`,fn)}
 function compress(file,max=1280,q=.72){return new Promise((res,rej)=>{const img=new Image();const u=URL.createObjectURL(file);img.onload=()=>{let w=img.naturalWidth,h=img.naturalHeight;const k=Math.min(1,max/Math.max(w,h));w=Math.round(w*k);h=Math.round(h*k);const c=document.createElement('canvas');c.width=w;c.height=h;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(img,0,0,w,h);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',q))};img.onerror=()=>{URL.revokeObjectURL(u);rej(new Error('img'))};img.src=u})}
 async function readPhotos(files){const out=[];for(const f of files){try{out.push(await compress(f))}catch(e){toast('No se pudo leer una imagen')}}return out}
@@ -966,8 +966,8 @@ const manFor=k=>S.manuals.filter(m=>m.equipo===k);
 function manFiltered(){const words=norm(S.mf.q).split(/\s+/).filter(Boolean);
  return S.manuals.filter(m=>{if(S.mf.tipo&&m.tipo!==S.mf.tipo)return false;if(S.mf.eq&&m.equipo!==S.mf.eq)return false;const hay=norm([m.equipo,m.tipo,m.titulo,m.notas,m.archivo&&m.archivo.name].join(' '));return words.every(w=>hay.includes(w))})}
 V.man=()=>{const f=S.editM;const eqs=[...new Set(S.manuals.map(m=>m.equipo).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'es',{numeric:true}));
- return`<div class="row"><h2 class="s" style="margin:0">Manuales</h2><span class="sp"></span>${f||!can.man()?'':'<button class="btn p" data-act="newM">+ Agregar manual</button>'}</div>
- <p class="note">Manuales eléctricos, mecánicos y de operación ordenados por equipo. Usa «Guardar sin conexión» para abrirlos en planta sin internet.</p>
+ return`<div class="row"><h2 class="s" style="margin:0">Manuales</h2><span class="sp"></span>${f||!can.man()?'':'<label class="btn fileb">Subir carpeta<input type="file" webkitdirectory directory multiple data-file="mandir"></label><label class="btn fileb">Subir varios archivos<input type="file" multiple accept="application/pdf,image/*,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.dwg,.dxf,.txt,.zip" data-file="manmulti"></label><button class="btn p" data-act="newM">+ Agregar manual</button>'}</div>
+ <p class="note">Manuales eléctricos, mecánicos y de operación ordenados por equipo. Usa «Guardar sin conexión» para abrirlos en planta sin internet.${can.man()?' Para cargar muchos de una vez, usa «Subir carpeta» con la estructura <b>Equipo / Tipo / archivo.pdf</b> (desde un computador).':''}</p>
  ${f?manForm(f):''}
  <div class="f2" style="margin-top:10px"><div><label for="mq">Buscar manual</label><input id="mq" type="search" data-mf="q" value="${esc(S.mf.q)}" placeholder="Equipo, título o tipo"></div>
  <div><label for="meq">Equipo</label><select id="meq" data-mf="eq"><option value="">Todos</option>${eqs.map(x=>`<option ${S.mf.eq===x?'selected':''}>${esc(x)}</option>`).join('')}</select></div></div>
@@ -995,6 +995,52 @@ function manForm(f){const modo=f._modo||(f.url?'url':'file');
  <div class="row" style="margin-top:16px">${!f._new&&can.del()?'<button class="btn d" data-act="delM">Eliminar</button>':''}<span class="sp"></span><button class="btn" data-act="cancelM">Cancelar</button><button class="btn p" data-act="saveM">Guardar manual</button></div></div>`}
 function openBlob(blob,name){const u=URL.createObjectURL(blob);let w=null;try{w=window.open(u,'_blank')}catch(e){}if(!w){const a=document.createElement('a');a.href=u;a.download=name||'manual';document.body.appendChild(a);a.click();a.remove()}setTimeout(()=>URL.revokeObjectURL(u),120000)}
 async function cacheManual(m){const{data,error}=await sb.storage.from(MBUCKET).download(m.archivo.path);if(error)throw new Error(error.message||'error');await DB.putFile({id:m.archivo.path,blob:data,name:m.archivo.name,size:data.size});cachedSet.add(m.archivo.path)}
+
+/* ---------- carga masiva de manuales ---------- */
+const TIPO_KW=[['Eléctrico',/electric|electr|plano.?elec|diagrama|esquema|tablero|plc|variador|motor/],['Neumático / hidráulico',/neumat|hidraul|pneumat|hydraul|aire comprimido/],['Mecánico',/mecanic|mechanic|despiece|repuesto|spare|parts|lubric|rodamiento/],['Operacional',/operac|operat|usuario|user|manejo|instruccion|instruction|uso/]];
+const TIPO_STRICT=[['Eléctrico',/electric|electr/],['Neumático / hidráulico',/neumat|hidraul|pneumat|hydraul/],['Mecánico',/mecanic|mechanic|despiece/],['Operacional',/operac|operat|usuario|user/]];
+function guessTipo(str,strict){const n=norm(str);for(const[t,re]of(strict?TIPO_STRICT:TIPO_KW)){if(re.test(n)&&(!strict||n.length<40))return t}if(/^otros?$|^varios$|^general$/.test(n))return'Otro';return''}
+function matchEquipo(name){const n=norm(name).trim();if(!n)return name;const opts=eqOptions();
+ return opts.find(o=>norm(o)===n)||opts.find(o=>{const code=norm(o).split(/\s+/)[0];return code&&(n===code||n.startsWith(code+' ')||n.endsWith(' '+code))})||opts.find(o=>norm(o).includes(n)&&n.length>3)||name.trim()}
+const SKIP=/^(\.|~\$)|^(thumbs\.db|desktop\.ini)$/i,OKEXT=/\.(pdf|png|jpe?g|webp|gif|docx?|xlsx?|pptx?|dwg|dxf|txt|zip)$/i;
+function bulkFromFiles(files,fromDir){const rows=[],skipped=[];
+ for(const f of files){if(SKIP.test(f.name))continue;if(!OKEXT.test(f.name)){skipped.push(f.name);continue}
+  const segs=(f.webkitRelativePath||f.name).split('/').filter(Boolean),dirs=segs.slice(0,-1);let equipo='',tipo='',extra=[];
+  if(fromDir&&dirs.length){const inner=dirs.length>1?dirs.slice(1):dirs;
+   for(const d of inner){const t=guessTipo(d,true);if(t&&!tipo){tipo=t;continue}if(!equipo){equipo=d;continue}extra.push(d)}
+   if(!equipo)equipo=dirs[0];}
+  const titulo=f.name.replace(/\.[^.]+$/,'').replace(/[_]+/g,' ').replace(/\s+/g,' ').trim();
+  rows.push({f,inc:f.size<=50*1048576,big:f.size>50*1048576,equipo:equipo?matchEquipo(equipo):'',tipo:tipo||guessTipo(titulo)||'Otro',titulo,notas:extra.join(' / ')})}
+ return{rows,skipped}}
+let BULK=null;
+function bulkHTML(){const r=BULK.rows,n=r.filter(x=>x.inc).length,size=r.filter(x=>x.inc).reduce((a,x)=>a+x.f.size,0);
+ return`<h3 style="font-size:22px">Subir ${r.length} ${r.length===1?'archivo':'archivos'}</h3>
+ <p class="note">Revisa el equipo y el tipo de cada archivo. La app los dedujo de las carpetas (Equipo / Tipo / archivo) y del nombre del archivo.${BULK.skipped.length?(BULK.skipped.length===1?' Se omitió 1 archivo que no es documento.':` Se omitieron ${BULK.skipped.length} archivos que no son documentos.`):''}</p>
+ <div class="f2" style="align-items:end"><div><label for="bk-eq">Aplicar equipo a todos</label><input id="bk-eq" list="beqopts" placeholder="Opcional"></div><div><label for="bk-ti">Aplicar tipo a todos</label><select id="bk-ti"><option value="">—</option>${MTIPOS.map(x=>`<option>${x}</option>`).join('')}</select></div><div><button class="btn sm" data-act="bulkAll" style="margin-top:8px">Aplicar a los marcados</button></div></div>
+ <datalist id="beqopts">${eqOptions().map(x=>`<option value="${esc(x)}">`).join('')}</datalist>
+ <div style="max-height:46vh;overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:10px">${r.map((x,i)=>`<div style="padding:10px;border-bottom:1px solid var(--line)${x.inc?'':';opacity:.55'}">
+  <label style="display:flex;gap:8px;align-items:center;margin:0;font-weight:600"><input type="checkbox" data-bi="${i}" data-bf2="inc" ${x.inc?'checked':''} ${x.big?'disabled':''} style="width:22px;min-height:22px"> <span style="overflow-wrap:anywhere">${esc(x.f.webkitRelativePath||x.f.name)}</span> <span class="meta" style="font-weight:400">${fmtSize(x.f.size)}${x.big?' · supera 50 MB':''}</span></label>
+  <div class="f2"><div><label for="bt-${i}">Título</label><input id="bt-${i}" data-bi="${i}" data-bf2="titulo" value="${esc(x.titulo)}"></div><div><label for="be-${i}">Equipo</label><input id="be-${i}" data-bi="${i}" data-bf2="equipo" list="beqopts" value="${esc(x.equipo)}"></div><div><label for="bp-${i}">Tipo</label><select id="bp-${i}" data-bi="${i}" data-bf2="tipo">${MTIPOS.map(t=>`<option ${x.tipo===t?'selected':''}>${t}</option>`).join('')}</select></div></div></div>`).join('')}</div>
+ <p id="bk-prog" class="note" style="font-weight:600">${n} ${n===1?'archivo marcado':'archivos marcados'} · ${fmtSize(size)}</p><div class="bar" style="display:none" id="bk-bar"><i style="width:0%"></i></div>
+ <div class="row" style="margin-top:12px"><span class="sp"></span><button class="btn" data-act="mclose">Cancelar</button><button class="btn p" data-act="mok">Subir ${n} ${n===1?'archivo':'archivos'}</button></div>`}
+function openBulk(){setTimeout(()=>{$('#mbox').style.width='min(920px,100%)'},0);modal(bulkHTML(),async()=>{const rows=BULK.rows.filter(x=>x.inc);if(!rows.length){toast('No hay archivos marcados.');return false}
+  const miss=rows.find(x=>!String(x.equipo).trim()||!String(x.titulo).trim());if(miss){toast('Falta el equipo o el título en: '+(miss.f.webkitRelativePath||miss.f.name));return false}
+  if(sb&&!navigator.onLine){toast('Necesitas internet para subir los archivos.');return false}
+  busyModal=true;document.querySelectorAll('#mbox button,#mbox input,#mbox select').forEach(x=>x.disabled=true);const bar=$('#bk-bar'),prog=$('#bk-prog');bar.style.display='block';
+  let ok=0,dup=0,fail=[];
+  for(let i=0;i<rows.length;i++){const x=rows[i];prog.textContent=`Subiendo ${i+1} de ${rows.length}: ${x.f.name}`;bar.firstElementChild.style.width=(i/rows.length*100)+'%';
+   const eq=String(x.equipo).trim(),ti=String(x.titulo).trim();
+   if(S.manuals.some(m=>m.equipo===eq&&m.titulo===ti&&m.archivo&&m.archivo.size===x.f.size)){dup++;continue}
+   const id=uid();try{const archivo=await uploadManFile(x.f,id);const rec={id,equipo:eq,tipo:x.tipo,titulo:ti,url:'',notas:String(x.notas||'').trim(),archivo,subido:new Date().toISOString(),subidoPor:myName()};
+    await DB.put('manuals',rec);S.manuals.push(rec);ok++}catch(e){fail.push(x.f.name+': '+e.message)}}
+  bar.firstElementChild.style.width='100%';BULK=null;busyModal=false;
+  setTimeout(()=>{render();toast(`${ok} ${ok===1?'manual subido':'manuales subidos'}${dup?`, ${dup} ya existían`:''}${fail.length?`, ${fail.length} con error`:''}`);if(fail.length)modal(`<h3 style="font-size:20px">No se pudieron subir ${fail.length} archivos</h3><ul>${fail.map(f=>`<li>${esc(f)}</li>`).join('')}</ul><div class="row"><span class="sp"></span><button class="btn" data-act="mclose">Cerrar</button></div>`)},0)})}
+async function uploadManFile(file,id){if(file.size>50*1048576)throw new Error('pesa más de 50 MB');
+ const safe=file.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w.\-]+/g,'_').slice(-80);const path=`${id}/${Date.now()}-${safe}`;
+ if(sb){const{error}=await sb.storage.from(MBUCKET).upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false});
+  if(error)throw new Error(/row-level|policy/i.test(error.message||'')?'tu nivel no permite subir manuales o falta ejecutar supabase_manuales.sql':error.message)}
+ else{await DB.putFile({id:path,blob:file,name:file.name,size:file.size});cachedSet.add(path)}
+ return{path,name:file.name,size:file.size,type:file.type||''}}
 
 V.respaldo=()=>`<h2 class="s" style="margin-top:0">Sincronización</h2>${syncCard()}
  <h2 class="s">${sb?'Espacio en este equipo':'Datos en este equipo'}</h2>
@@ -1187,13 +1233,8 @@ const A={
   const modo=f._modo||(f.url?'url':'file');if(!f.equipo||!f.titulo)return toast('Completa equipo y título.');
   if(modo==='url'){if(!/^https?:\/\/\S+/i.test(f.url))return toast('Pega un enlace que empiece con https://');f.archivo=null}
   else{f.url='';if(!mFile&&!(f.archivo&&f.archivo.path))return toast('Elige el archivo del manual.');
-   if(mFile){if(mFile.size>50*1048576)return toast('El archivo pesa más de 50 MB. Comprímelo o divídelo.');
-    const safe=mFile.name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\w.\-]+/g,'_').slice(-80);const path=`${f.id}/${Date.now()}-${safe}`;
-    if(sb){if(!navigator.onLine)return toast('Necesitas internet para subir el archivo.');toast('Subiendo archivo…');const btn=$('[data-act=saveM]');if(btn)btn.disabled=true;
-     const{error}=await sb.storage.from(MBUCKET).upload(path,mFile,{contentType:mFile.type||'application/octet-stream',upsert:false});if(btn)btn.disabled=false;
-     if(error)return toast('No se pudo subir: '+(/row-level|policy/i.test(error.message||'')?'tu nivel no permite subir manuales o falta ejecutar supabase_manuales.sql':error.message))}
-    if(!sb){await DB.putFile({id:path,blob:mFile,name:mFile.name,size:mFile.size});cachedSet.add(path)}
-    f.archivo={path,name:mFile.name,size:mFile.size,type:mFile.type||''}}}
+   if(mFile){if(sb&&!navigator.onLine)return toast('Necesitas internet para subir el archivo.');toast('Subiendo archivo…');const btn=$('[data-act=saveM]');if(btn)btn.disabled=true;
+    try{f.archivo=await uploadManFile(mFile,f.id)}catch(e){if(btn)btn.disabled=false;return toast('No se pudo subir: '+e.message)}}}
   delete f._modo;delete f._fname;delete f._fsize;mFile=null;const isNew=f._new;delete f._new;f.subido=f.subido||new Date().toISOString();f.subidoPor=f.subidoPor||myName();
   await DB.put('manuals',f);upsert(S.manuals,f);S.editM=null;render();toast(isNew?'Manual agregado':'Manual actualizado')},
  delM(){if(!can.del())return deny();const m=S.editM;confirmBox('¿Eliminar este manual?','Eliminar',async()=>{await DB.remove('manuals',m.id);S.manuals=S.manuals.filter(x=>x.id!==m.id);if(m.archivo&&m.archivo.path){try{await DB.delFile(m.archivo.path);cachedSet.delete(m.archivo.path);if(sb&&navigator.onLine)await sb.storage.from(MBUCKET).remove([m.archivo.path])}catch(e){}}S.editM=null;render()})},
@@ -1216,7 +1257,8 @@ const A={
  async cacheEq(el){const ms=S.manuals.filter(m=>(m.equipo||'Sin equipo')===el.dataset.eq&&m.archivo&&m.archivo.path&&!cachedSet.has(m.archivo.path));if(!ms.length)return;
   if(!navigator.onLine)return toast('Necesitas internet para descargar los manuales.');let ok=0;for(const m of ms){toast(`Descargando ${ok+1} de ${ms.length}…`);try{await cacheManual(m);ok++}catch(e){}}
   $('#mlist').innerHTML=manList();toast(`${ok} de ${ms.length} manuales disponibles sin conexión`)},
- mclose(){closeModal()},
+ bulkAll(){const eq=$('#bk-eq').value.trim(),ti=$('#bk-ti').value;if(!eq&&!ti)return toast('Escribe un equipo o elige un tipo.');BULK.rows.forEach(x=>{if(x.inc){if(eq)x.equipo=eq;if(ti)x.tipo=ti}});$('#mbox').innerHTML=bulkHTML()},
+ mclose(){closeModal();BULK=null},
  saveCfg(){const u=$('#c-url').value.trim().replace(/\/+$/,''),k=$('#c-key').value.trim();if(/^sb_secret_/i.test(k))return toast('Esa es la clave SECRETA: no la uses aquí. Usa la clave publishable (sb_publishable_…).');if(!/^https:\/\/.+/.test(u)||!k)return toast('Revisa la URL (https://…) y la clave.');ls.set('pm_cfg',JSON.stringify({url:u,key:k}));location.reload()},
  resetCfg(){confirmBox('¿Quitar la configuración del servidor guardada en este equipo?','Quitar',()=>{try{localStorage.removeItem('pm_cfg')}catch(e){}location.reload()})},
  async login(){const em=$('#l-em').value.trim(),pw=$('#l-pw').value;if(!em||!pw)return toast('Ingresa correo y contraseña.');if(!navigator.onLine)return toast('Necesitas internet para iniciar sesión.');
@@ -1253,12 +1295,14 @@ document.addEventListener('input',e=>{const t=e.target,d=t.dataset;
  else if(t.id==='m-pimp'){impPPreview(t.value)}
  else if(d.mk&&S.editM){S.editM[d.mk]=t.value}
  else if(d.mf){S.mf[d.mf]=t.value;$('#mlist').innerHTML=manList()}
+ else if(d.bi&&BULK){const x=BULK.rows[+d.bi];if(d.bf2==='inc'){x.inc=t.checked;$('#mbox').innerHTML=bulkHTML()}else x[d.bf2]=t.value}
  else if(d.hq){S.hq=t.value;$('#hlist').innerHTML=histList()}
  else if(d.ff){S.f[d.ff]=t.value;$('#ilist').innerHTML=interList()}});
 document.addEventListener('change',async e=>{const t=e.target,k=t.dataset.file;
  if(t.dataset.offph){const prev=OFFPH(),v=t.value;ls.set('pm_offph',v);if(v!==prev){await clearThumbs();toast(v==='none'?'Las fotos ya no se guardarán en este equipo':'Preparando fotos para uso sin conexión…');render();fillThumbs().then(()=>{if(S.view==='respaldo')render()})}return}
  if(t.dataset.unom){if(!can.users())return;const v=t.value.trim();const{error}=await sb.from('pm_users').update({nombre:v}).eq('email',t.dataset.unom);if(error)toast('No se pudo cambiar el nombre: '+error.message);else{toast('Nombre actualizado');await fetchPeople()}return}
  if(t.dataset.urol){if(!can.users())return;const{error}=await sb.from('pm_users').update({rol:t.value}).eq('email',t.dataset.urol);if(error){toast('No se pudo cambiar: '+error.message);S.users=null;render()}else toast('Nivel actualizado: '+ROLES[t.value]);return}if(t.dataset.sec&&S.view==='editor'){S.editT.items.forEach(x=>{if(x.seccion)x.seccion=x.seccion.trim()});render();return}if(!k||!t.files||!t.files.length)return;const files=[...t.files];t.value='';
+ if(k==='mandir'||k==='manmulti'){if(!can.man())return deny();BULK=bulkFromFiles(files,k==='mandir');if(!BULK.rows.length){toast('No se encontraron documentos en la selección.');BULK=null;return}openBulk();return}
  if(k==='man'){if(!S.editM)return;mFile=files[0];S.editM._fname=mFile.name;S.editM._fsize=mFile.size;render();return}
  if(k==='impparts'){const raw=new Uint8Array(await files[0].arrayBuffer());let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(raw)}catch(err){txt=new TextDecoder('windows-1252').decode(raw)}const ta=$('#m-pimp');if(ta){ta.value=txt;impPPreview(txt)}return}
  if(k==='impcsv'){const raw=new Uint8Array(await files[0].arrayBuffer());let txt;try{txt=new TextDecoder('utf-8',{fatal:true}).decode(raw)}catch(err){txt=new TextDecoder('windows-1252').decode(raw)}const ta=$('#m-imp');if(ta){ta.value=txt;impPreview(txt)}return}
